@@ -9,9 +9,13 @@
  *   # Optional overrides (auto-discovered by default):
  *   # operations_entity: sensor.foxess_smart_operations
  *   # soc_entity: sensor.foxess_battery_soc
+ *   # quick_durations: [1, 2]            # "Start now" buttons, in hours
+ *   # default_charge_target: 100         # pre-filled charge target (%)
+ *   # default_discharge_min_soc: 10      # pre-filled discharge floor (%)
+ *   # replace_conflicts: false           # pass replace_conflicts to the actions
  */
 
-const CARD_VERSION = "1.6.0";
+const CARD_VERSION = "1.7.0";
 
 // Freshness logic shared with foxess-overview-card.js, so the two cards
 // cannot drift apart on what "stale" means.  Imported dynamically with this
@@ -96,6 +100,20 @@ const TRANSLATIONS = {
     stale_controls_disabled: "Controls unavailable until the connection is back",
     cancel_failed: "Cancel did not reach Home Assistant — tap Cancel to retry",
     cancel_unconfirmed: "Cancel sent, but nothing has come back yet — check the integration",
+    btn_start: "Start",
+    btn_back: "Back",
+    start_now: "Start now",
+    or_schedule: "Or schedule",
+    hour_one: "1 hour",
+    hours_n: "{0} hours",
+    quick_hint: "Full power until the time is up or the battery limit is reached.",
+    label_start: "Start",
+    label_end: "End",
+    past_midnight: "Would run past midnight",
+    err_times: "Set a start and end time.",
+    err_order: "End must be after start, on the same day.",
+    err_max: "The window can be at most 4 hours.",
+    err_soc: "Enter a battery level from {0} to 100%.",
   },
   de: {
     title: "FoxESS Steuerung",
@@ -152,6 +170,20 @@ const TRANSLATIONS = {
     stale_controls_disabled: "Bedienelemente gesperrt, bis die Verbindung wieder besteht",
     cancel_failed: "Abbruch hat Home Assistant nicht erreicht — zum Wiederholen auf Abbrechen tippen",
     cancel_unconfirmed: "Abbruch gesendet, aber noch keine Rückmeldung — Integration prüfen",
+    btn_start: "Starten",
+    btn_back: "Zurück",
+    start_now: "Jetzt starten",
+    or_schedule: "Oder planen",
+    hour_one: "1 Stunde",
+    hours_n: "{0} Stunden",
+    quick_hint: "Volle Leistung, bis die Zeit abgelaufen ist oder das Batterielimit erreicht wird.",
+    label_start: "Beginn",
+    label_end: "Ende",
+    past_midnight: "Würde über Mitternacht hinaus laufen",
+    err_times: "Start- und Endzeit festlegen.",
+    err_order: "Das Ende muss nach dem Beginn am selben Tag liegen.",
+    err_max: "Das Zeitfenster darf höchstens 4 Stunden lang sein.",
+    err_soc: "Einen Ladestand von {0} bis 100 % eingeben.",
   },
   fr: {
     title: "FoxESS Contrôle",
@@ -208,6 +240,20 @@ const TRANSLATIONS = {
     stale_controls_disabled: "Commandes indisponibles jusqu’au retour de la connexion",
     cancel_failed: "L’annulation n’a pas atteint Home Assistant — appuyez sur Annuler pour réessayer",
     cancel_unconfirmed: "Annulation envoyée, mais aucune réponse pour l’instant — vérifiez l’intégration",
+    btn_start: "Démarrer",
+    btn_back: "Retour",
+    start_now: "Démarrer maintenant",
+    or_schedule: "Ou planifier",
+    hour_one: "1 heure",
+    hours_n: "{0} heures",
+    quick_hint: "Pleine puissance jusqu’à la fin du délai ou jusqu’à la limite de la batterie.",
+    label_start: "Début",
+    label_end: "Fin",
+    past_midnight: "Dépasserait minuit",
+    err_times: "Indiquez une heure de début et de fin.",
+    err_order: "La fin doit suivre le début, le même jour.",
+    err_max: "La plage peut durer 4 heures au maximum.",
+    err_soc: "Saisissez un niveau de batterie de {0} à 100 %.",
   },
   nl: {
     title: "FoxESS Besturing",
@@ -264,6 +310,20 @@ const TRANSLATIONS = {
     stale_controls_disabled: "Bediening niet beschikbaar tot de verbinding terug is",
     cancel_failed: "Annulering bereikte Home Assistant niet — tik op Annuleren om opnieuw te proberen",
     cancel_unconfirmed: "Annulering verzonden, maar nog geen reactie — controleer de integratie",
+    btn_start: "Starten",
+    btn_back: "Terug",
+    start_now: "Nu starten",
+    or_schedule: "Of plannen",
+    hour_one: "1 uur",
+    hours_n: "{0} uur",
+    quick_hint: "Vol vermogen tot de tijd om is of de batterijlimiet is bereikt.",
+    label_start: "Begin",
+    label_end: "Einde",
+    past_midnight: "Zou na middernacht doorlopen",
+    err_times: "Stel een begin- en eindtijd in.",
+    err_order: "Het einde moet na het begin liggen, op dezelfde dag.",
+    err_max: "Het venster mag maximaal 4 uur zijn.",
+    err_soc: "Voer een batterijniveau in van {0} tot 100%.",
   },
   es: {
     title: "FoxESS Control",
@@ -320,6 +380,20 @@ const TRANSLATIONS = {
     stale_controls_disabled: "Controles no disponibles hasta que vuelva la conexión",
     cancel_failed: "La cancelación no llegó a Home Assistant — pulsa Cancelar para reintentar",
     cancel_unconfirmed: "Cancelación enviada, pero aún sin respuesta — comprueba la integración",
+    btn_start: "Iniciar",
+    btn_back: "Atrás",
+    start_now: "Iniciar ahora",
+    or_schedule: "O programar",
+    hour_one: "1 hora",
+    hours_n: "{0} horas",
+    quick_hint: "Potencia máxima hasta que acabe el tiempo o se alcance el límite de la batería.",
+    label_start: "Inicio",
+    label_end: "Fin",
+    past_midnight: "Pasaría de la medianoche",
+    err_times: "Indica una hora de inicio y de fin.",
+    err_order: "El fin debe ser posterior al inicio, el mismo día.",
+    err_max: "La franja puede durar como máximo 4 horas.",
+    err_soc: "Introduce un nivel de batería de {0} a 100 %.",
   },
   it: {
     title: "FoxESS Controllo",
@@ -376,6 +450,20 @@ const TRANSLATIONS = {
     stale_controls_disabled: "Comandi non disponibili fino al ritorno della connessione",
     cancel_failed: "L’annullamento non ha raggiunto Home Assistant — tocca Annulla per riprovare",
     cancel_unconfirmed: "Annullamento inviato, ma nessuna risposta finora — controlla l’integrazione",
+    btn_start: "Avvia",
+    btn_back: "Indietro",
+    start_now: "Avvia ora",
+    or_schedule: "Oppure pianifica",
+    hour_one: "1 ora",
+    hours_n: "{0} ore",
+    quick_hint: "Piena potenza fino allo scadere del tempo o al limite della batteria.",
+    label_start: "Inizio",
+    label_end: "Fine",
+    past_midnight: "Supererebbe la mezzanotte",
+    err_times: "Imposta un orario di inizio e di fine.",
+    err_order: "La fine deve essere dopo l’inizio, nello stesso giorno.",
+    err_max: "La finestra può durare al massimo 4 ore.",
+    err_soc: "Inserisci un livello di batteria da {0} a 100%.",
   },
   pl: {
     title: "FoxESS Sterowanie",
@@ -432,6 +520,20 @@ const TRANSLATIONS = {
     stale_controls_disabled: "Sterowanie niedostępne do przywrócenia połączenia",
     cancel_failed: "Anulowanie nie dotarło do Home Assistant — naciśnij Anuluj, aby ponowić",
     cancel_unconfirmed: "Anulowanie wysłane, ale brak odpowiedzi — sprawdź integrację",
+    btn_start: "Start",
+    btn_back: "Wstecz",
+    start_now: "Uruchom teraz",
+    or_schedule: "Lub zaplanuj",
+    hour_one: "1 godzina",
+    hours_n: "{0} godz.",
+    quick_hint: "Pełna moc do upływu czasu lub osiągnięcia limitu baterii.",
+    label_start: "Początek",
+    label_end: "Koniec",
+    past_midnight: "Wykroczyłoby poza północ",
+    err_times: "Ustaw godzinę początku i końca.",
+    err_order: "Koniec musi być po początku, tego samego dnia.",
+    err_max: "Okno może trwać najwyżej 4 godziny.",
+    err_soc: "Wpisz poziom baterii od {0} do 100%.",
   },
   pt: {
     title: "FoxESS Controlo",
@@ -488,6 +590,20 @@ const TRANSLATIONS = {
     stale_controls_disabled: "Controlos indisponíveis até a ligação regressar",
     cancel_failed: "O cancelamento não chegou ao Home Assistant — toque em Cancelar para tentar de novo",
     cancel_unconfirmed: "Cancelamento enviado, mas sem resposta ainda — verifique a integração",
+    btn_start: "Iniciar",
+    btn_back: "Voltar",
+    start_now: "Iniciar agora",
+    or_schedule: "Ou agendar",
+    hour_one: "1 hora",
+    hours_n: "{0} horas",
+    quick_hint: "Potência máxima até o tempo acabar ou o limite da bateria ser atingido.",
+    label_start: "Início",
+    label_end: "Fim",
+    past_midnight: "Passaria da meia-noite",
+    err_times: "Defina uma hora de início e de fim.",
+    err_order: "O fim tem de ser depois do início, no mesmo dia.",
+    err_max: "A janela pode ter no máximo 4 horas.",
+    err_soc: "Introduza um nível de bateria de {0} a 100%.",
   },
   "zh-hans": {
     title: "FoxESS 控制",
@@ -544,6 +660,20 @@ const TRANSLATIONS = {
     stale_controls_disabled: "连接恢复前无法操作",
     cancel_failed: "取消未送达 Home Assistant — 请再次点击取消重试",
     cancel_unconfirmed: "已发送取消，但尚无响应 — 请检查集成",
+    btn_start: "开始",
+    btn_back: "返回",
+    start_now: "立即开始",
+    or_schedule: "或定时",
+    hour_one: "1 小时",
+    hours_n: "{0} 小时",
+    quick_hint: "以最大功率运行，直到时间结束或达到电池限值。",
+    label_start: "开始",
+    label_end: "结束",
+    past_midnight: "将跨过午夜",
+    err_times: "请设置开始和结束时间。",
+    err_order: "结束时间必须晚于开始时间，且在同一天。",
+    err_max: "时间窗最长为 4 小时。",
+    err_soc: "请输入 {0} 到 100% 之间的电量。",
   },
   ja: {
     title: "FoxESS コントロール",
@@ -600,6 +730,20 @@ const TRANSLATIONS = {
     stale_controls_disabled: "接続が回復するまで操作できません",
     cancel_failed: "キャンセルが Home Assistant に届きませんでした — もう一度キャンセルを押してください",
     cancel_unconfirmed: "キャンセルを送信しましたが応答がありません — 統合を確認してください",
+    btn_start: "開始",
+    btn_back: "戻る",
+    start_now: "今すぐ開始",
+    or_schedule: "または予約",
+    hour_one: "1 時間",
+    hours_n: "{0} 時間",
+    quick_hint: "時間切れまたはバッテリーの上限に達するまでフルパワーで動作します。",
+    label_start: "開始",
+    label_end: "終了",
+    past_midnight: "深夜 0 時をまたぎます",
+    err_times: "開始時刻と終了時刻を設定してください。",
+    err_order: "終了は同じ日の開始より後にしてください。",
+    err_max: "時間帯は最長 4 時間です。",
+    err_soc: "{0}〜100% のバッテリー残量を入力してください。",
   },
 };
 
@@ -609,6 +753,17 @@ function _getStrings(lang) {
   // Try exact match (e.g. "de"), then base language (e.g. "de" from "de-AT")
   return TRANSLATIONS[lc] || TRANSLATIONS[lc.split("-")[0]] || TRANSLATIONS.en;
 }
+
+const _pad2 = (n) => String(n).padStart(2, "0");
+const _hm = (d) => `${_pad2(d.getHours())}:${_pad2(d.getMinutes())}`;
+const _toMin = (t) => {
+  const [h, m] = String(t).split(":").map(Number);
+  return h * 60 + m;
+};
+const _esc = (s) =>
+  String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  }[c]));
 
 class FoxESSControlCard extends HTMLElement {
   constructor() {
@@ -629,6 +784,9 @@ class FoxESSControlCard extends HTMLElement {
     this._cancelNotice = null;
     this._cancelAckTimer = null;
     this._cancelAckTimeoutMs = CANCEL_ACK_TIMEOUT_MS;
+    this._showForm = null;
+    this._busy = false;
+    this._formError = "";
     this._formValues = { start: "", end: "", soc: "" };
     this.shadowRoot.addEventListener("input", (e) => {
       const input = e.target;
@@ -653,12 +811,12 @@ class FoxESSControlCard extends HTMLElement {
         }
         return;
       }
-      const btn = e.target.closest(".action-btn");
-      if (btn) this._handleAction(btn.dataset.action);
+      const btn = e.target.closest(".action-btn, .form-back");
+      if (btn && !btn.disabled) this._handleAction(btn.dataset.action, btn);
     });
   }
 
-  _handleAction(action) {
+  _handleAction(action, btn) {
     if (!this._hass || !action) return;
     // A disconnected frontend cannot deliver a service call at all, so
     // acting on one would leave the user believing they had.  The buttons
@@ -682,15 +840,21 @@ class FoxESSControlCard extends HTMLElement {
       return;
     }
     if (action === "charge" || action === "discharge") {
-      this._showForm = action;
-      this._formValues = { start: "", end: "", soc: "" };
-      this._render();
+      this._openForm(action);
+      return;
+    }
+    if (action === "quick") {
+      this._quickStart(Number(btn && btn.dataset.hours));
+      return;
     }
     if (action === "submit-form") {
       this._submitForm();
+      return;
     }
     if (action === "close-form") {
+      if (this._busy) return;
       this._showForm = null;
+      this._formError = "";
       this._formValues = { start: "", end: "", soc: "" };
       this._render();
     }
@@ -773,24 +937,109 @@ class FoxESSControlCard extends HTMLElement {
     this._render();
   }
 
-  _submitForm() {
-    if (!this._hass || !this._showForm) return;
+  // -- Guided start flow -----------------------------------------------------
+
+  _openForm(mode) {
+    const now = new Date();
+    const end = new Date(now.getTime() + 2 * 3600 * 1000);
+    const endStr = end.getDate() !== now.getDate() ? "23:59" : _hm(end);
+    const cfg = this._config || {};
+    const socDefault =
+      mode === "charge"
+        ? (cfg.default_charge_target != null ? cfg.default_charge_target : 100)
+        : (cfg.default_discharge_min_soc != null ? cfg.default_discharge_min_soc : 10);
+    this._showForm = mode;
+    this._formError = "";
+    this._formValues = { start: _hm(now), end: endStr, soc: String(socDefault) };
+    this._render();
+  }
+
+  _readForm() {
     const root = this.shadowRoot;
     const fv = this._formValues;
-    const start = root.getElementById("form-start")?.value || fv.start;
-    const end = root.getElementById("form-end")?.value || fv.end;
-    const soc = root.getElementById("form-soc")?.value || fv.soc;
-    if (!start || !end || !soc) return;
-    const service =
-      this._showForm === "charge" ? "smart_charge" : "smart_discharge";
-    const data =
-      this._showForm === "charge"
-        ? { start_time: start, end_time: end, target_soc: parseInt(soc, 10) }
-        : { start_time: start, end_time: end, min_soc: parseInt(soc, 10) };
-    this._hass.callService("foxess_control", service, data);
-    this._showForm = null;
-    this._formValues = { start: "", end: "", soc: "" };
+    return {
+      start: (root.getElementById("form-start") || {}).value || fv.start,
+      end: (root.getElementById("form-end") || {}).value || fv.end,
+      soc: (root.getElementById("form-soc") || {}).value || fv.soc,
+    };
+  }
+
+  _validateForm(start, end, socRaw) {
+    const isCharge = this._showForm === "charge";
+    const socMin = isCharge ? 5 : 0;
+    const soc = parseInt(socRaw, 10);
+    if (!start || !end) return this._t("err_times");
+    if (_toMin(end) <= _toMin(start)) return this._t("err_order");
+    if (_toMin(end) - _toMin(start) > 240) return this._t("err_max");
+    if (!Number.isFinite(soc) || soc < socMin || soc > 100) {
+      return this._t("err_soc").replace("{0}", socMin);
+    }
+    return "";
+  }
+
+  _submitForm() {
+    if (!this._hass || !this._showForm || this._busy) return;
+    const { start, end, soc } = this._readForm();
+    const err = this._validateForm(start, end, soc);
+    if (err) {
+      this._setFormError(err);
+      return;
+    }
+    const socNum = parseInt(soc, 10);
+    if (this._showForm === "charge") {
+      this._runService("smart_charge", {
+        start_time: start,
+        end_time: end,
+        target_soc: socNum,
+      });
+    } else {
+      this._runService("smart_discharge", {
+        start_time: start,
+        end_time: end,
+        min_soc: socNum,
+      });
+    }
+  }
+
+  _quickStart(hours) {
+    if (!this._hass || !this._showForm || this._busy) return;
+    if (!Number.isFinite(hours) || hours <= 0) return;
+    const service = this._showForm === "charge" ? "force_charge" : "force_discharge";
+    this._runService(service, { duration: `${_pad2(hours)}:00:00` });
+  }
+
+  async _runService(service, data) {
+    if (this._config.replace_conflicts) data.replace_conflicts = true;
+    this._setBusy(true);
+    this._setFormError("");
+    try {
+      await this._hass.callService("foxess_control", service, data);
+      this._showForm = null;
+      this._formValues = { start: "", end: "", soc: "" };
+    } catch (err) {
+      this._setFormError((err && err.message) || String(err));
+    } finally {
+      this._setBusy(false);
+    }
     this._render();
+  }
+
+  _setBusy(busy) {
+    this._busy = busy;
+    const root = this.shadowRoot;
+    root.querySelectorAll(".form-overlay button, .form-overlay input").forEach((el) => {
+      if (busy) el.disabled = true;
+      else if (el.dataset.tooLate !== "1") el.disabled = false;
+    });
+  }
+
+  _setFormError(msg) {
+    this._formError = msg || "";
+    const el = this.shadowRoot.getElementById("form-error");
+    if (el) {
+      el.textContent = this._formError;
+      el.hidden = !this._formError;
+    }
   }
 
   // -- Lovelace lifecycle ----------------------------------------------------
@@ -1067,25 +1316,32 @@ class FoxESSControlCard extends HTMLElement {
 
     const isActive = chargeActive || dischargeActive;
 
+    // A running session supersedes the start form.
+    if (isActive && this._showForm && !this._busy) {
+      this._showForm = null;
+      this._formError = "";
+    }
+    const formOpen = !!this._showForm && !isActive;
+
     const headerHtml = this._renderHeader(soc, st);
     const contentHtml = `
       ${chargeActive ? this._renderCharge(a) : ""}
       ${dischargeActive ? this._renderDischarge(a) : ""}
-      ${!isActive ? this._renderIdle() : ""}
+      ${!isActive && !formOpen ? this._renderIdle() : ""}
       ${this._renderProgress(a)}
     `;
-    const actionHtml = this._renderActions(isActive, st);
+    const actionHtml = this._renderActions(isActive, st, formOpen);
     const bannerHtml = this._staleBanner(st);
 
     const sr = this.shadowRoot;
     const existing = sr.querySelector("ha-card");
-    if (existing && existing.querySelector(".form-overlay")) {
+    if (formOpen && existing && existing.querySelector(".form-overlay")) {
+      // Form already on screen: refresh header/content only so typing
+      // and focus are never interrupted by incoming state updates.
       const header = existing.querySelector(".header");
       const content = existing.querySelector(".content");
-      const actionRow = existing.querySelector(".action-row");
       if (header) header.outerHTML = headerHtml;
       if (content) content.innerHTML = contentHtml;
-      if (actionRow) actionRow.innerHTML = actionHtml;
       // The partial path must keep the staleness treatment in step too: a
       // card with a form open is exactly when the user is about to act, so
       // it is the worst moment to hide that the view is frozen.
@@ -1106,8 +1362,8 @@ class FoxESSControlCard extends HTMLElement {
         ${bannerHtml}
         ${headerHtml}
         <div class="content">${contentHtml}</div>
-        ${this._showForm ? this._renderForm() : ""}
-        <div class="action-row">${actionHtml}</div>
+        ${formOpen ? this._renderForm() : ""}
+        ${actionHtml ? `<div class="action-row">${actionHtml}</div>` : ""}
       </ha-card>
     `;
   }
@@ -1122,7 +1378,7 @@ class FoxESSControlCard extends HTMLElement {
    * browser's snapshot. Taking away the one action that fixes the situation
    * would be worse than the staleness that prompted it.
    */
-  _renderActions(isActive, st) {
+  _renderActions(isActive, st, formOpen = false) {
     const frozen = st.reason === "connection";
     const attrs = frozen
       ? ` disabled title="${this._t("stale_controls_disabled")}"`
@@ -1131,6 +1387,9 @@ class FoxESSControlCard extends HTMLElement {
       ? `<div class="action-notice">${this._t(this._cancelNotice)}</div>`
       : "";
     if (!isActive) {
+      // While the start form is open it owns the actions (Back / Start /
+      // Cancel), so the idle Charge/Discharge pair is not repeated below it.
+      if (formOpen) return notice;
       return `${notice}
          <button class="action-btn" data-action="charge"${attrs}>${this._t("btn_charge")}</button>
          <button class="action-btn" data-action="discharge"${attrs}>${this._t("btn_discharge")}</button>`;
@@ -1156,27 +1415,62 @@ class FoxESSControlCard extends HTMLElement {
   }
 
   _renderForm() {
-    const isCharge = this._showForm === "charge";
+    const mode = this._showForm;
+    const isCharge = mode === "charge";
     const socLabel = isCharge ? this._t("target") : this._t("min_soc");
     const fv = this._formValues;
-    const socDefault = fv.soc || (isCharge ? 100 : 10);
+    const socDefault = fv.soc !== "" && fv.soc != null ? fv.soc : (isCharge ? 100 : 10);
+    const socMin = isCharge ? 5 : 0;
+
+    const now = new Date();
+    const nowMin = now.getHours() * 60 + now.getMinutes();
+    const cfgDur = this._config.quick_durations;
+    const durations = Array.isArray(cfgDur) && cfgDur.length ? cfgDur : [1, 2];
+    const quick = durations
+      .map((h) => {
+        const late = nowMin + h * 60 >= 1440;
+        const label = h === 1 ? this._t("hour_one") : this._t("hours_n").replace("{0}", h);
+        const extra = late
+          ? ` disabled data-too-late="1" title="${_esc(this._t("past_midnight"))}"`
+          : "";
+        return `<button class="action-btn quick" data-action="quick" data-hours="${h}"${extra}>${_esc(label)}</button>`;
+      })
+      .join("");
+
     return `
-      <div class="form-overlay">
-        <div class="form-row">
-          <label>Start</label>
-          <input type="time" id="form-start" value="${fv.start || ""}">
+      <div class="form-overlay" data-mode="${mode}">
+        <div class="form-head">
+          <button class="form-back" data-action="close-form" aria-label="${_esc(this._t("btn_back"))}">&#8592;</button>
+          <span class="form-title">${isCharge ? this._t("btn_charge") : this._t("btn_discharge")}</span>
         </div>
-        <div class="form-row">
-          <label>End</label>
-          <input type="time" id="form-end" value="${fv.end || ""}">
+
+        <div class="form-group">
+          <div class="form-group-title">${this._t("start_now")}</div>
+          <div class="quick-row">${quick}</div>
+          <div class="form-hint">${this._t("quick_hint")}</div>
         </div>
-        <div class="form-row">
-          <label>${socLabel} (%)</label>
-          <input type="number" id="form-soc" min="0" max="100" value="${socDefault}">
+
+        <div class="form-group">
+          <div class="form-group-title">${this._t("or_schedule")}</div>
+          <div class="form-row">
+            <label for="form-start">${this._t("label_start")}</label>
+            <input type="time" id="form-start" value="${_esc(fv.start)}">
+          </div>
+          <div class="form-row">
+            <label for="form-end">${this._t("label_end")}</label>
+            <input type="time" id="form-end" value="${_esc(fv.end)}">
+          </div>
+          <div class="form-row">
+            <label for="form-soc">${socLabel} (%)</label>
+            <input type="number" id="form-soc" inputmode="numeric" min="${socMin}" max="100" value="${_esc(socDefault)}">
+          </div>
         </div>
+
+        <div class="form-error" id="form-error" role="alert"${this._formError ? "" : " hidden"}>${_esc(this._formError)}</div>
+
         <div class="form-buttons">
-          <button class="action-btn" data-action="submit-form">${isCharge ? this._t("btn_charge") : this._t("btn_discharge")}</button>
-          <button class="action-btn cancel" data-action="close-form">${this._t("btn_cancel")}</button>
+          <button class="action-btn primary" data-action="submit-form">${this._t("btn_start")}</button>
+          <button class="action-btn" data-action="close-form">${this._t("btn_cancel")}</button>
         </div>
       </div>
     `;
@@ -1418,7 +1712,6 @@ class FoxESSControlCard extends HTMLElement {
                    14.17l7.59-7.59L19 8l-9 9z"/>
         </svg>
         <div class="idle-text">${this._t("no_active")}</div>
-        <div class="idle-sub">${this._t("idle_hint")}</div>
       </div>
     `;
   }
@@ -1731,6 +2024,9 @@ class FoxESSControlCard extends HTMLElement {
       .content {
         padding: 0 16px 16px;
       }
+      .content:empty {
+        padding: 0;
+      }
 
       /* Sections (charge / discharge) */
       .section {
@@ -1796,6 +2092,9 @@ class FoxESSControlCard extends HTMLElement {
       @keyframes pulse-discharge {
         0%, 100% { box-shadow: 0 0 0 0 rgba(255, 152, 0, 0.4); }
         50% { box-shadow: 0 0 0 6px rgba(255, 152, 0, 0); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .dot-active, .dot-active.dot-discharge { animation: none; }
       }
 
       /* Badge (remaining time) */
@@ -1975,7 +2274,7 @@ class FoxESSControlCard extends HTMLElement {
       /* Idle state */
       .idle {
         text-align: center;
-        padding: 24px 16px;
+        padding: 24px 16px 12px;
       }
       .idle-icon {
         opacity: 0.3;
@@ -1986,11 +2285,6 @@ class FoxESSControlCard extends HTMLElement {
         font-weight: 500;
         color: var(--primary-text-color);
         opacity: 0.7;
-      }
-      .idle-sub {
-        font-size: 12px;
-        color: var(--secondary-text-color);
-        margin-top: 4px;
       }
 
       /* Action buttons */
@@ -2011,18 +2305,30 @@ class FoxESSControlCard extends HTMLElement {
       }
       .action-btn {
         flex: 1;
+        min-height: 44px;
         padding: 8px 12px;
         border: 1px solid var(--divider-color, #e0e0e0);
         border-radius: 8px;
         background: var(--card-background-color, #fff);
         color: var(--primary-text-color);
-        font-size: 13px;
+        font-size: 14px;
         font-weight: 500;
         cursor: pointer;
         transition: background 0.2s, border-color 0.2s;
       }
       .action-btn:hover {
         background: var(--secondary-background-color, #f5f5f5);
+      }
+      .action-btn:focus-visible,
+      .form-back:focus-visible,
+      .form-row input:focus-visible {
+        outline: 2px solid var(--primary-color);
+        outline-offset: 2px;
+      }
+      .action-btn:disabled,
+      .form-back:disabled {
+        opacity: 0.45;
+        cursor: default;
       }
       .action-btn.cancel {
         border-color: var(--error-color, #f44336);
@@ -2046,35 +2352,105 @@ class FoxESSControlCard extends HTMLElement {
         font-style: italic;
       }
 
-      /* Inline form */
+      /* Guided start form */
       .form-overlay {
-        padding: 8px 16px;
-        border-top: 1px solid var(--divider-color, #e0e0e0);
+        --fc-accent: var(--primary-color);
+        padding: 4px 16px 16px;
+        border-top: 2px solid var(--fc-accent);
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+      .form-overlay[data-mode="charge"] { --fc-accent: var(--fc-charge); }
+      .form-overlay[data-mode="discharge"] { --fc-accent: var(--fc-discharge); }
+      .form-head {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding-top: 8px;
+      }
+      .form-back {
+        width: 40px;
+        height: 40px;
+        margin-left: -8px;
+        border: none;
+        border-radius: 50%;
+        background: transparent;
+        color: var(--primary-text-color);
+        font-size: 20px;
+        line-height: 1;
+        cursor: pointer;
+      }
+      .form-title {
+        font-size: 16px;
+        font-weight: 600;
+        color: var(--fc-accent);
+      }
+      .form-group-title {
+        font-size: 12px;
+        color: var(--secondary-text-color);
+        margin-bottom: 8px;
+      }
+      .quick-row {
+        display: flex;
+        gap: 8px;
+      }
+      .action-btn.quick {
+        border-color: var(--fc-accent);
+      }
+      .form-hint {
+        font-size: 11px;
+        color: var(--secondary-text-color);
+        margin-top: 6px;
       }
       .form-row {
         display: flex;
         align-items: center;
         gap: 8px;
-        margin-bottom: 6px;
+        margin-bottom: 8px;
+      }
+      .form-row:last-child {
+        margin-bottom: 0;
       }
       .form-row label {
-        font-size: 12px;
-        min-width: 60px;
+        font-size: 13px;
+        min-width: 84px;
         color: var(--secondary-text-color);
       }
       .form-row input {
         flex: 1;
-        padding: 6px 8px;
+        min-width: 0;
+        min-height: 44px;
+        box-sizing: border-box;
+        padding: 6px 10px;
         border: 1px solid var(--divider-color, #e0e0e0);
-        border-radius: 4px;
-        font-size: 13px;
+        border-radius: 8px;
+        font-size: 16px;
         background: var(--card-background-color, #fff);
         color: var(--primary-text-color);
+        color-scheme: light dark;
+      }
+      .form-error {
+        font-size: 13px;
+        color: var(--error-color, #f44336);
+      }
+      .form-error[hidden] {
+        display: none;
       }
       .form-buttons {
         display: flex;
         gap: 8px;
-        margin-top: 8px;
+      }
+      .action-btn.primary {
+        background: var(--fc-accent);
+        border-color: var(--fc-accent);
+        color: #fff;
+        font-weight: 600;
+        text-shadow: 0 1px 1px rgba(0, 0, 0, 0.25);
+      }
+      .action-btn.primary:hover {
+        background: var(--fc-accent);
+        filter: brightness(1.08);
       }
     `;
   }

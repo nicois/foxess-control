@@ -625,7 +625,7 @@ That's it — no configuration required. The card auto-discovers the `sensor.fox
 **What the card shows:**
 
 - **Header**: Battery SoC gauge with colour-coded fill (green/orange/red by level), data source badge, and an amber stale banner with dimmed readings when the data is not live
-- **Action buttons**: Charge and Discharge buttons open inline parameter forms (start time, end time, SoC target). Cancel button (with double-tap confirmation) appears during active sessions.
+- **Action buttons**: Charge and Discharge open a start panel with two ways to begin. **Start now** has quick 1 h / 2 h buttons that run `force_charge` / `force_discharge` at full power; a button that would run past midnight is disabled. **Or schedule** takes a start time, end time and SoC limit (pre-filled with now → now + 2 h) and runs `smart_charge` / `smart_discharge`; the window is checked on the card (end after start, same day, at most 4 hours) and any error, including one returned by the action, is shown in the panel. While the panel is open the Charge/Discharge buttons are hidden. Cancel button (with double-tap confirmation) appears during active sessions.
 - **Smart Charge** (green section): Time window, power, target SoC with progress bar, remaining time badge. Shows "Charge Scheduled" with a dim indicator when deferred, "Smart Charge" with a pulsing dot when actively charging.
 - **Smart Discharge** (orange section): Time window, power, min SoC, feed-in energy limit. Shows "Discharge Scheduled" before the window opens, "Discharge Deferred" during the deferred self-use phase, and "Smart Discharge" with a pulsing dot when actively discharging. Power is hidden during the deferred phase since no forced discharge is active.
 - **Idle**: Clean message when no smart operation is active.
@@ -650,6 +650,10 @@ card:
 | `soc_entity` | Auto-discovered | Battery SoC sensor entity ID. |
 | `freshness_entity` | Auto-discovered | Data freshness sensor for staleness badge. |
 | `show_cancel` | `true` | Show the cancel button during active sessions. Set to `false` to hide it. |
+| `quick_durations` | `[1, 2]` | Hours offered by the **Start now** buttons (the actions accept up to 4). |
+| `default_charge_target` | `100` | SoC pre-filled as the charge target in the schedule form. |
+| `default_discharge_min_soc` | `10` | SoC pre-filled as the discharge floor in the schedule form. |
+| `replace_conflicts` | `false` | Pass `replace_conflicts: true` to the actions the card calls, removing overlapping overrides instead of aborting. |
 
 ```yaml
 type: custom:foxess-control-card

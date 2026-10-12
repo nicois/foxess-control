@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- **Control card: a guided start panel with quick 1 h / 2 h buttons.** Tapping Charge or Discharge now opens one panel instead of a bare form under a second set of Charge/Discharge buttons. **Start now** offers 1 h and 2 h buttons that call `force_charge` / `force_discharge` with a `duration`, for the common "just do it now" case; a button that would cross midnight is disabled with a tooltip (C-009). **Or schedule** keeps the start / end / SoC form, now pre-filled with now → now + 2 h and the configured default SoC, and validated on the card (end after start on the same day, at most 4 hours, SoC in range) before anything is sent. The service call is awaited: the panel stays open with its buttons disabled until Home Assistant answers, and an error from the action is shown in the panel instead of being lost (C-020). The panel has a Back button, the idle hint naming raw service names is gone, and tap targets are at least 44 px. New card options `quick_durations`, `default_charge_target`, `default_discharge_min_soc` and `replace_conflicts`. All new strings are translated in the ten shipped locales. Card version 1.7.0. Regression class `tests/test_control_card_start_flow.py` (11 tests, 7 of which fail against the previous card).
+
 ## 1.0.22
 
 Consolidates the 1.0.22-beta.1 … beta.13 pre-releases. Headline: a read-only local gateway backend (foxess-local), the scheduler handback ("Release the inverter when idle" and `disable_scheduler`), a new `backup` action, schedule writes that work on H3, EVO and other models that rejected them with errno 40257, `force_charge` holding full power for its whole window, and per-string PV3/PV4 and PV-only energy sensors.
