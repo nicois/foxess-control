@@ -192,6 +192,7 @@ charge/discharge scenarios through containerised HA + simulator
 | `TestStaleness::test_stale_messages_skipped` | timeDiff > 30 filtered | C-005 |
 | `TestIsPlausible::*` (11 tests) | >10x divergence filter | C-004 |
 | `TestWsPlausibilityFilter::*` (3 tests) | Plausibility in WS listen loop | C-004 |
+| `TestPlausibilityLockup::*` (10 tests) | Settled level after a spike, EV start/stop, lone glitch still dropped, reconnect after 120 s of only dropped frames | C-004, C-005 |
 
 ## Coordinator & Data Injection
 
