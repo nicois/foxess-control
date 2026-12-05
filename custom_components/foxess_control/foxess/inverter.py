@@ -99,6 +99,33 @@ def _parse_real_time(result: Any) -> dict[str, Any]:
     return {}
 
 
+def active_work_mode(
+    groups: list[dict[str, Any]], now: datetime.datetime
+) -> WorkMode | None:
+    """Return the enabled schedule group's mode at *now*.
+
+    No API call. A window that contains the current minute wins, including
+    windows that wrap midnight. When no enabled group covers *now* the
+    inverter is in self-use, which this returns as ``None``.
+    """
+    cur_minutes = now.hour * 60 + now.minute
+    for group in groups:
+        if group.get("enable") != 1:
+            continue
+        start = group.get("startHour", 0) * 60 + group.get("startMinute", 0)
+        end = group.get("endHour", 0) * 60 + group.get("endMinute", 0)
+        covers = start <= cur_minutes < end or (
+            start > end and (cur_minutes >= start or cur_minutes < end)
+        )
+        if not covers:
+            continue
+        try:
+            return WorkMode(group.get("workMode", ""))
+        except ValueError:
+            return None
+    return None
+
+
 class Inverter:
     """Manage a single FoxESS inverter."""
 
@@ -131,6 +158,7 @@ class Inverter:
         self._v0_confirmed = False
         self._max_power_w: int | None = None
         self._device_type: str | None = None
+        self._schedule_cache: dict[str, Any] | None = None
         self._scheduler_properties: dict[str, Any] | None = None
         self._scheduler_properties_probed = False
         self._scheduler_max_group_count: int | None = None
@@ -470,9 +498,29 @@ class Inverter:
             "/op/v0/device/scheduler/get", {"deviceSN": self.sn}
         )
         if result is None:
-            return {"enable": 0, "groups": []}
-        sched: dict[str, Any] = result
+            sched: dict[str, Any] = {"enable": 0, "groups": []}
+        else:
+            sched = result
+        self._schedule_cache = sched
         return sched
+
+    def clear_schedule_cache(self) -> None:
+        """Drop the schedule used for minute-boundary mode updates."""
+        self._schedule_cache = None
+
+    def work_mode_at(self, now: datetime.datetime | None = None) -> WorkMode | None:
+        """Mode at *now* from the last fetched schedule. No API call.
+
+        Returns ``None`` when no schedule has been fetched yet, so a
+        minute tick before the first poll does not invent a mode.
+        """
+        if self._schedule_cache is None:
+            return None
+        groups = self._schedule_cache.get("groups") or []
+        if not isinstance(groups, list):
+            return None
+        when = now if now is not None else datetime.datetime.now()
+        return active_work_mode(groups, when)
 
     # --- Mode Scheduler master switch ---
 
@@ -1059,39 +1107,18 @@ class Inverter:
     def get_current_mode(self, now: datetime.datetime | None = None) -> WorkMode | None:
         """Get the work mode that is active right now.
 
-        Checks enabled schedule groups against the current time and returns
-        the mode of the group whose window contains *now*.  Falls back to
-        the first enabled group if no group matches the current time (e.g.
-        a full-day 00:00-23:59 window).  Returns ``None`` when no groups
-        are enabled.
+        Reads the scheduler and returns the enabled group's mode whose
+        window contains *now*. Returns ``None`` when no enabled group
+        covers that minute (the inverter is then in self-use). The
+        fetched groups are cached so a later :meth:`work_mode_at` can
+        follow the clock without another API call.
         """
         schedule = self.get_schedule()
-        groups: list[dict[str, Any]] = schedule.get("groups", [])
-        enabled = [g for g in groups if g.get("enable") == 1]
-        if not enabled:
-            return None
-
-        if now is None:
-            now = datetime.datetime.now()
-        cur_minutes = now.hour * 60 + now.minute
-
-        for group in enabled:
-            start = group.get("startHour", 0) * 60 + group.get("startMinute", 0)
-            end = group.get("endHour", 0) * 60 + group.get("endMinute", 0)
-            if start <= cur_minutes < end:
-                try:
-                    return WorkMode(group.get("workMode", ""))
-                except ValueError:
-                    return None
-            # Handle midnight-wrapping windows (e.g. 22:00-06:00)
-            if start > end and (cur_minutes >= start or cur_minutes < end):
-                try:
-                    return WorkMode(group.get("workMode", ""))
-                except ValueError:
-                    return None
-
-        # No enabled group covers the current time — inverter is in SelfUse
-        return None
+        groups = schedule.get("groups") or []
+        if not isinstance(groups, list):
+            groups = []
+        when = now if now is not None else datetime.datetime.now()
+        return active_work_mode(groups, when)
 
     def get_status_summary(self) -> dict[str, Any]:
         """Get a combined summary of current mode, SoC, and battery state."""

@@ -104,3 +104,82 @@ def test_get_current_mode_no_schedule(foxess_sim: SimulatorHandle) -> None:
     inv = _make_inv(foxess_sim)
     mode = inv.get_current_mode()
     assert mode is None
+
+
+def test_active_work_mode_follows_the_clock() -> None:
+    """A 12:00 ForceCharge window is active at 12:00 and not at 11:59."""
+    from datetime import datetime
+
+    from custom_components.foxess_control.foxess.inverter import (
+        WorkMode,
+        active_work_mode,
+    )
+
+    groups = [
+        {
+            "enable": 1,
+            "startHour": 0,
+            "startMinute": 0,
+            "endHour": 12,
+            "endMinute": 0,
+            "workMode": "SelfUse",
+        },
+        {
+            "enable": 1,
+            "startHour": 12,
+            "startMinute": 0,
+            "endHour": 14,
+            "endMinute": 0,
+            "workMode": "ForceCharge",
+        },
+    ]
+    assert active_work_mode(groups, datetime(2026, 11, 30, 11, 59)) == WorkMode.SELF_USE
+    assert (
+        active_work_mode(groups, datetime(2026, 11, 30, 12, 0)) == WorkMode.FORCE_CHARGE
+    )
+    assert active_work_mode(groups, datetime(2026, 11, 30, 14, 0)) is None
+
+
+def test_active_work_mode_wraps_midnight() -> None:
+    from datetime import datetime
+
+    from custom_components.foxess_control.foxess.inverter import (
+        WorkMode,
+        active_work_mode,
+    )
+
+    groups = [
+        {
+            "enable": 1,
+            "startHour": 22,
+            "startMinute": 0,
+            "endHour": 6,
+            "endMinute": 0,
+            "workMode": "ForceDischarge",
+        }
+    ]
+    assert (
+        active_work_mode(groups, datetime(2026, 11, 30, 23, 15))
+        == WorkMode.FORCE_DISCHARGE
+    )
+    assert (
+        active_work_mode(groups, datetime(2026, 11, 30, 5, 59))
+        == WorkMode.FORCE_DISCHARGE
+    )
+    assert active_work_mode(groups, datetime(2026, 11, 30, 6, 0)) is None
+
+
+def test_work_mode_at_uses_cached_schedule_without_another_fetch(
+    foxess_sim: SimulatorHandle,
+) -> None:
+    """Minute updates must not call the scheduler again."""
+    from datetime import datetime
+
+    inv = _make_inv(foxess_sim)
+    inv.force_charge(target_soc=80)
+    first = inv.get_current_mode(datetime(2026, 11, 30, 12, 0))
+    assert first == "ForceCharge"
+    inv.client.post = lambda *_a, **_k: (_ for _ in ()).throw(  # type: ignore[method-assign]
+        AssertionError("scheduler must not be fetched again")
+    )
+    assert inv.work_mode_at(datetime(2026, 11, 30, 12, 30)) == "ForceCharge"
