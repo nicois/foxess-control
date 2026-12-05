@@ -337,6 +337,10 @@ class FoxESSRealtimeWS:
         self._no_reconnect = False
         self._last_useful_data: float = asyncio.get_event_loop().time()
         self._last_accepted: dict[str, Any] | None = None
+        # While this loop-clock deadline is in the future, accept the next
+        # frames even when they jump more than 10x. Set after a work-mode
+        # or schedule change that is about to step the power on purpose.
+        self.relax_plausibility_until: float = 0.0
         # A divergent frame that has NOT yet been corroborated.  When a
         # frame diverges >10x from ``_last_accepted`` we cannot yet tell a
         # genuine regime change (idle→charge, charge→idle, discharge start)
@@ -349,6 +353,17 @@ class FoxESSRealtimeWS:
         # to a single frame instead of "until a REST poll re-anchors the
         # reference" (live 2026-06-15 charge-start data loss).
         self._pending: dict[str, Any] | None = None
+
+    def relax_plausibility(self, seconds: float = 150.0) -> None:
+        """Skip the >10x check for *seconds* (call after a work-mode change).
+
+        Clears the accepted reference so the next frame is taken as the new
+        baseline. A sustained transition is already accepted on the second
+        agreeing frame; this lets a *known* mode change through on the first.
+        """
+        self.relax_plausibility_until = asyncio.get_event_loop().time() + seconds
+        self._last_accepted = None
+        self._pending = None
 
     @property
     def is_connected(self) -> bool:
@@ -444,6 +459,11 @@ class FoxESSRealtimeWS:
         watts→kW mapping) and C-005 (stale-frame discard) are handled
         upstream and untouched.
         """
+        if asyncio.get_event_loop().time() < self.relax_plausibility_until:
+            self._last_accepted = mapped
+            self._pending = None
+            return mapped
+
         if _is_plausible(mapped, self._last_accepted):
             self._last_accepted = mapped
             self._pending = None
