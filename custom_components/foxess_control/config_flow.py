@@ -460,16 +460,23 @@ class FoxessControlConfigFlow(ConfigFlow, domain=DOMAIN):
                 client = FoxESSClient(self._api_data[CONF_API_KEY])
                 inverter = Inverter(client, self._api_data[CONF_DEVICE_SERIAL])
                 plant_id = await self.hass.async_add_executor_job(inverter.get_plant_id)
-            except (FoxESSApiError, requests.RequestException, OSError) as err:
+            except (
+                FoxESSApiError,
+                requests.RequestException,
+                OSError,
+                RuntimeError,
+            ) as err:
                 _LOGGER.warning("Could not discover plantId: %s", err)
                 errors["base"] = "ws_connect_failed"
 
         if not errors and plant_id is not None:
+            raw_serial = self._api_data.get(CONF_DEVICE_SERIAL)
             ws = FoxESSRealtimeWS(
                 plant_id,
                 session,
                 on_data=lambda _: None,  # type: ignore[arg-type,return-value]
                 on_disconnect=lambda: None,
+                device_sn=raw_serial if isinstance(raw_serial, str) else None,
             )
             try:
                 await ws.async_connect()

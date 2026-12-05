@@ -99,6 +99,47 @@ def _parse_real_time(result: Any) -> dict[str, Any]:
     return {}
 
 
+_PLANT_LIST = "/op/v0/plant/list"
+_DEVICE_LIST = "/op/v0/device/list"
+_DEVICE_DETAIL = "/op/v0/device/detail"
+_PLANT_DETAIL = "/op/v0/plant/detail"
+_PAGE_SIZE = 10
+_MAX_PAGES = 50
+_STATION_KEYS = ("stationID", "stationId", "plantId", "plantID")
+
+
+def _dict_rows(value: Any) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, dict)]
+
+
+def _page_rows(result: Any) -> tuple[list[dict[str, Any]], int | None]:
+    """Return ``(rows, total)`` from a paginated Open API result."""
+    if not isinstance(result, dict):
+        return [], None
+    total = result.get("total")
+    return _dict_rows(result.get("data")), total if isinstance(total, int) else None
+
+
+def _serial_equal(candidate: object, serial: str) -> bool:
+    return (
+        isinstance(candidate, str)
+        and candidate.strip().upper() == serial.strip().upper()
+    )
+
+
+def _station_id(record: dict[str, Any]) -> str | None:
+    """Read a plant id from a device or plant record."""
+    for key in _STATION_KEYS:
+        value = record.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+        if isinstance(value, int) and not isinstance(value, bool):
+            return str(value)
+    return None
+
+
 class Inverter:
     """Manage a single FoxESS inverter."""
 
@@ -1111,14 +1152,201 @@ class Inverter:
     # --- Plant / Device Info ---
 
     def get_plant_id(self) -> str:
-        """Discover the plantId for this device via the Open API."""
+        """Return the plantId of the station that contains this inverter.
+
+        A single-plant account returns that plant's ``stationID`` from
+        ``/op/v0/plant/list`` and does not query devices — the same call
+        this integration has always made.
+
+        A multi-plant account resolves the station that contains
+        ``self.sn`` (device list, then device detail, then each plant's
+        module list). When nothing contains the serial, this raises
+        instead of using ``plants[0]``, so callers leave the WebSocket
+        down and stay on REST. See upstream issue #51.
+        """
         result: Any = self.client.post(
-            "/op/v0/plant/list", {"currentPage": 1, "pageSize": 10}
+            _PLANT_LIST, {"currentPage": 1, "pageSize": _PAGE_SIZE}
         )
-        plants: list[dict[str, Any]] = result.get("data", [])
+        plants, total = _page_rows(result)
+        if len(plants) == 1 and (total is None or total <= 1):
+            return str(plants[0]["stationID"])
+        if not plants and (total is None or total == 0):
+            raise RuntimeError("No plants found on this account")
+        if (total is not None and total > len(plants)) or (
+            total is None and len(plants) >= _PAGE_SIZE
+        ):
+            plants = self._collect_pages(_PLANT_LIST)
+        if len(plants) == 1:
+            return str(plants[0]["stationID"])
         if not plants:
             raise RuntimeError("No plants found on this account")
-        return str(plants[0]["stationID"])
+
+        station_id = self._station_for_serial(plants)
+        if station_id is None:
+            self._log_unresolved_plant(plants)
+            raise RuntimeError(
+                f"No FoxESS plant contains inverter serial {self.sn}; "
+                "refusing to use the first plant for the WebSocket"
+            )
+        _LOGGER.info(
+            "Resolved plant %s for inverter serial %s (%d plants on the account)",
+            station_id,
+            self.sn,
+            len(plants),
+        )
+        return station_id
+
+    def _collect_pages(self, path: str) -> list[dict[str, Any]]:
+        items: list[dict[str, Any]] = []
+        for page in range(1, _MAX_PAGES + 1):
+            result: Any = self.client.post(
+                path, {"currentPage": page, "pageSize": _PAGE_SIZE}
+            )
+            rows, total = _page_rows(result)
+            items.extend(rows)
+            short_page = not rows or len(rows) < _PAGE_SIZE
+            complete = total is not None and len(items) >= total
+            if short_page or complete:
+                break
+        return items
+
+    def _station_for_serial(self, plants: list[dict[str, Any]]) -> str | None:
+        """Return the station id for ``self.sn``, or None when none matches.
+
+        Raises the last lookup error when every source failed, so an
+        outage is not reported as "serial not on any plant". Never
+        returns ``plants[0]``.
+        """
+        last_error: Exception | None = None
+        any_success = False
+
+        try:
+            station_id = self._station_from_device_list()
+        except Exception as err:
+            last_error = err
+            _LOGGER.warning("Device list lookup for serial %s failed: %s", self.sn, err)
+        else:
+            any_success = True
+            if station_id:
+                return station_id
+
+        try:
+            station_id = self._station_from_device_detail()
+        except Exception as err:
+            last_error = err
+            _LOGGER.warning(
+                "Device detail lookup for serial %s failed: %s", self.sn, err
+            )
+        else:
+            any_success = True
+            if station_id:
+                return station_id
+
+        try:
+            station_id = self._station_from_plant_modules(plants)
+        except Exception as err:
+            last_error = err
+            _LOGGER.warning(
+                "Plant detail lookup for serial %s failed: %s", self.sn, err
+            )
+        else:
+            any_success = True
+            if station_id:
+                return station_id
+
+        if not any_success and last_error is not None:
+            _LOGGER.error(
+                "Could not resolve a plant for inverter serial %s; "
+                "not using the first listed plant (%s) for the WebSocket",
+                self.sn,
+                plants[0].get("stationID"),
+            )
+            raise last_error
+        return None
+
+    def _station_from_device_list(self) -> str | None:
+        for device in self._collect_pages(_DEVICE_LIST):
+            if not _serial_equal(device.get("deviceSN"), self.sn):
+                continue
+            station_id = _station_id(device)
+            if station_id:
+                return station_id
+        return None
+
+    def _station_from_device_detail(self) -> str | None:
+        detail: Any = self.client.get(_DEVICE_DETAIL, {"sn": self.sn})
+        if not isinstance(detail, dict):
+            return None
+        named = detail.get("deviceSN")
+        mismatched = (
+            isinstance(named, str)
+            and named.strip()
+            and not _serial_equal(named, self.sn)
+        )
+        if mismatched:
+            _LOGGER.warning(
+                "Device detail for serial %s returned deviceSN %s; ignoring it",
+                self.sn,
+                named,
+            )
+            return None
+        return _station_id(detail)
+
+    def _station_from_plant_modules(self, plants: list[dict[str, Any]]) -> str | None:
+        """Match ``self.sn`` against each plant's ``/op/v0/plant/detail`` modules."""
+        last_error: Exception | None = None
+        any_success = False
+        for plant in plants:
+            station_id = _station_id(plant)
+            if station_id is None:
+                continue
+            try:
+                detail: Any = self.client.get(_PLANT_DETAIL, {"id": station_id})
+            except Exception as err:
+                last_error = err
+                _LOGGER.warning(
+                    "Plant detail for %s failed while matching serial %s: %s",
+                    station_id,
+                    self.sn,
+                    err,
+                )
+            else:
+                any_success = True
+                if self._modules_contain_serial(detail):
+                    return station_id
+        if not any_success and last_error is not None:
+            raise last_error
+        return None
+
+    def _modules_contain_serial(self, detail: Any) -> bool:
+        if not isinstance(detail, dict):
+            return False
+        modules = detail.get("modules")
+        if not isinstance(modules, list):
+            return False
+        for module in modules:
+            if not isinstance(module, dict):
+                continue
+            if _serial_equal(module.get("deviceSN"), self.sn) or _serial_equal(
+                module.get("sn"), self.sn
+            ):
+                return True
+        return False
+
+    def _log_unresolved_plant(self, plants: list[dict[str, Any]]) -> None:
+        described = ", ".join(
+            f"{plant.get('name', '?')}={plant.get('stationID', '?')}"
+            for plant in plants
+        )
+        _LOGGER.error(
+            "Inverter serial %s is not in any of the %d plants on this "
+            "FoxESS account (%s). Refusing to subscribe the WebSocket to "
+            "the first plant (%s); real-time data will stay on REST polling.",
+            self.sn,
+            len(plants),
+            described,
+            plants[0].get("stationID"),
+        )
 
     def get_detail(self) -> dict[str, Any]:
         """Get device detail including battery model and capacity."""
