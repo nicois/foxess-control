@@ -16,6 +16,7 @@ from custom_components.foxess_control.foxess.realtime_ws import (
     FoxESSRealtimeWS,
     _is_plausible,
     map_ws_to_coordinator,
+    ws_frame_matches_device,
 )
 from custom_components.foxess_control.foxess.web_session import (
     ensure_password_hash,
@@ -1381,3 +1382,86 @@ class TestReconnectRespectsGate:
             await ws._try_reconnect()
 
         assert connect_attempts["n"] == 1
+
+
+class TestDeviceSerialFilter:
+    """Frames that name a different inverter are discarded."""
+
+    def test_missing_serial_is_kept(self) -> None:
+        msg = {"errno": 0, "result": {"node": {"bat": {"soc": 50}}, "timeDiff": 5}}
+        assert ws_frame_matches_device(msg, "KH10SERIAL") is True
+        assert ws_frame_matches_device(msg, None) is True
+
+    def test_matching_serial_is_kept(self) -> None:
+        msg = {"result": {"node": {"device": {"sn": "kh10serial"}}}}
+        assert ws_frame_matches_device(msg, "KH10SERIAL") is True
+
+    def test_other_serial_is_rejected(self) -> None:
+        msg = {"result": {"deviceSN": "H3PROSERIAL", "node": {}}}
+        assert ws_frame_matches_device(msg, "KH10SERIAL") is False
+
+    def test_battery_serial_is_not_an_inverter_serial(self) -> None:
+        """batSn is a battery, not the inverter the plant stream is for."""
+        msg = {
+            "result": {
+                "node": {
+                    "bat": {"multipleBatterySoc": [{"batSn": "H3PROSERIAL"}]},
+                }
+            }
+        }
+        assert ws_frame_matches_device(msg, "KH10SERIAL") is True
+
+    @pytest.mark.asyncio
+    async def test_listen_loop_drops_other_inverter(self) -> None:
+        on_data = AsyncMock()
+        on_disconnect = MagicMock()
+        web_session = AsyncMock()
+        ws = FoxESSRealtimeWS(
+            "plant-kh10",
+            web_session,
+            on_data,
+            on_disconnect,
+            device_sn="KH10SERIAL",
+        )
+
+        def _frame(serial: str | None) -> aiohttp.WSMessage:
+            import json
+
+            node: dict[str, object] = {
+                "solar": {"power": {"value": "3500"}},
+                "grid": {"power": {"value": "2000"}, "gridStatus": 2},
+                "bat": {"power": {"value": "1500"}, "soc": 65, "charge": 0},
+                "load": {"power": {"value": "2000"}},
+            }
+            if serial is not None:
+                node["device"] = {"sn": serial}
+            return aiohttp.WSMessage(
+                type=aiohttp.WSMsgType.TEXT,
+                data=json.dumps({"errno": 0, "result": {"node": node, "timeDiff": 5}}),
+                extra=None,
+            )
+
+        messages = [
+            _frame("H3PROSERIAL"),
+            _frame("KH10SERIAL"),
+            _frame(None),
+            aiohttp.WSMessage(type=aiohttp.WSMsgType.CLOSED, data=None, extra=None),
+        ]
+        mock_ws = AsyncMock()
+        mock_ws.receive = AsyncMock(side_effect=messages)
+        mock_ws.closed = True
+        ws._ws = mock_ws
+        ws._connected = True
+        ws._stop_event.clear()
+
+        with patch.object(
+            ws, "_try_reconnect", new_callable=AsyncMock
+        ) as mock_reconnect:
+
+            async def _fail_reconnect() -> None:
+                ws._connected = False
+
+            mock_reconnect.side_effect = _fail_reconnect
+            await ws._listen_loop()
+
+        assert on_data.call_count == 2
