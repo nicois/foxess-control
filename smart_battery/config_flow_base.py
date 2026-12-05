@@ -62,6 +62,8 @@ from .const import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from homeassistant.config_entries import ConfigEntry
     from homeassistant.core import HomeAssistant
 
@@ -226,13 +228,13 @@ def entity_mapping_schema(
         # validated by EntitySelector and rejected, so a form with any field
         # left empty could never be saved (issue #33).
         current = opts.get(conf_key) or detected.get(conf_key)
-        if current:
+        if isinstance(current, str) and current.strip():
             return vol.Optional(conf_key, description={"suggested_value": current})
         return vol.Optional(conf_key)
 
-    select_selector = EntitySelector(EntitySelectorConfig(domain="select"))
-    number_selector = EntitySelector(EntitySelectorConfig(domain="number"))
-    sensor_selector = EntitySelector(EntitySelectorConfig(domain="sensor"))
+    select_selector = _BlankableEntitySelector(EntitySelectorConfig(domain="select"))
+    number_selector = _BlankableEntitySelector(EntitySelectorConfig(domain="number"))
+    sensor_selector = _BlankableEntitySelector(EntitySelectorConfig(domain="sensor"))
 
     return vol.Schema(
         {
@@ -281,22 +283,42 @@ def build_entity_map(opts: Any) -> dict[str, tuple[str, str]]:
     return mapping
 
 
+class _BlankableEntitySelector(EntitySelector):
+    """Entity selector that also accepts a cleared field.
+
+    A bare function wrapper cannot be serialized into the options form.
+    Home Assistant then fails the submit and the next attempt validates
+    the options payload against this mapping schema, which rejects every
+    options key ("not a valid option"). Staying a real selector keeps the
+    mapping form renderable, and a blank ``""`` / ``None`` means "no entity".
+    """
+
+    def __call__(self, data: Any) -> Any:
+        if data is None or (isinstance(data, str) and not data.strip()):
+            return ""
+        return super().__call__(data)
+
+
 def detect_entities(
     hass: HomeAssistant,
     platform: str,
     name_map: dict[str, str],
+    predicate: Callable[[Any], bool] | None = None,
 ) -> dict[str, str]:
     """Auto-detect entities from the entity registry for a given platform.
 
     *platform* is the integration domain to search (e.g. ``"goodwe"``,
     ``"foxess_modbus"``).  *name_map* maps ``entity.original_name`` values
-    to ``CONF_*`` keys.
+    to ``CONF_*`` keys.  *predicate*, when given, drops entities that
+    do not belong to the inverter being configured.
     """
     detected: dict[str, str] = {}
     registry = er.async_get(hass)
 
     for entry in hass.config_entries.async_entries(platform):
         for entity in er.async_entries_for_config_entry(registry, entry.entry_id):
+            if predicate is not None and not predicate(entity):
+                continue
             conf_key = name_map.get(entity.original_name or "")
             if conf_key and conf_key not in detected:
                 detected[conf_key] = entity.entity_id
