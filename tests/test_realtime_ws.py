@@ -1099,6 +1099,53 @@ class TestSustainedTransitionAccepted:
         # The three normal frames are all injected.
         assert len(injected) == 3, f"normal frames dropped: {glitch_values}"
 
+
+class TestRelaxPlausibilityWindow:
+    """A known work-mode change accepts the power step on the first frame."""
+
+    @staticmethod
+    def _ws() -> FoxESSRealtimeWS:
+        return FoxESSRealtimeWS("plant1", AsyncMock(), AsyncMock(), MagicMock())
+
+    @pytest.mark.asyncio
+    async def test_single_spike_still_dropped_without_relax(self) -> None:
+        ws = self._ws()
+        ws._last_accepted = {"batChargePower": 0.56}
+        assert ws._process_mapped_frame({"batChargePower": 11.0}) is None
+        assert ws._process_mapped_frame({"batChargePower": 0.56}) is not None
+
+    @pytest.mark.asyncio
+    async def test_three_consistent_steps_are_accepted(self) -> None:
+        """Upstream already accepts on the second agreeing frame.
+
+        The fork's v1.0.21 line waited for three because it had no
+        corroboration at all. Two consistent frames are enough here.
+        """
+        ws = self._ws()
+        ws._last_accepted = {"batChargePower": 0.56}
+        frames = [
+            {"batChargePower": 11.0},
+            {"batChargePower": 11.0},
+            {"batChargePower": 11.0},
+        ]
+        injected = [
+            frame
+            for frame in (ws._process_mapped_frame(item) for item in frames)
+            if frame is not None
+        ]
+        assert [frame["batChargePower"] for frame in injected] == [11.0, 11.0]
+        assert ws._last_accepted["batChargePower"] == 11.0
+
+    @pytest.mark.asyncio
+    async def test_relax_window_accepts_charge_step_immediately(self) -> None:
+        ws = self._ws()
+        ws._last_accepted = {"batChargePower": 0.56}
+        ws.relax_plausibility()
+        accepted = ws._process_mapped_frame({"batChargePower": 11.0})
+        assert accepted is not None
+        assert accepted["batChargePower"] == 11.0
+        assert ws._last_accepted["batChargePower"] == 11.0
+
     @pytest.mark.asyncio
     async def test_exactly_10x_accepted(self) -> None:
         """Boundary: exactly 10× is accepted (strict > 10)."""
@@ -1381,3 +1428,47 @@ class TestReconnectRespectsGate:
             await ws._try_reconnect()
 
         assert connect_attempts["n"] == 1
+
+
+class TestScheduleWriteRelaxesWs:
+    """A schedule write must open the step window on the live socket."""
+
+    @pytest.mark.asyncio
+    async def test_apply_mode_relaxes_connected_ws(self) -> None:
+        import datetime
+
+        from custom_components.foxess_control.const import DOMAIN
+        from custom_components.foxess_control.foxess.inverter import WorkMode
+        from custom_components.foxess_control.foxess_adapter import FoxESSCloudAdapter
+
+        hass = MagicMock()
+        ws = MagicMock()
+        hass.data = {DOMAIN: MagicMock(realtime_ws=ws)}
+        hass.async_add_executor_job = AsyncMock(side_effect=lambda fn, *a: fn(*a))
+        adapter = FoxESSCloudAdapter(
+            hass,
+            MagicMock(),
+            10,
+            10,
+            datetime.datetime(2026, 12, 5, 12, 0),
+            datetime.datetime(2026, 12, 5, 14, 0),
+        )
+        adapter.set_groups(
+            [
+                {
+                    "enable": 1,
+                    "startHour": 12,
+                    "startMinute": 0,
+                    "endHour": 14,
+                    "endMinute": 0,
+                    "workMode": "ForceCharge",
+                    "minSocOnGrid": 10,
+                    "fdSoc": 100,
+                    "fdPwr": 560,
+                }
+            ]
+        )
+
+        await adapter.apply_mode(hass, WorkMode.FORCE_CHARGE, 11000)
+
+        ws.relax_plausibility.assert_called_once_with()

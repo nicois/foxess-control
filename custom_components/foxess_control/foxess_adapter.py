@@ -51,6 +51,14 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
+
+def _relax_ws_after_mode_write(hass: HomeAssistant) -> None:
+    """Open the WebSocket step window after a schedule or mode write."""
+    from .coordinator import relax_ws_plausibility
+
+    relax_ws_plausibility(hass)
+
+
 # ---------------------------------------------------------------------------
 # Schedule utility functions (moved from __init__.py)
 # ---------------------------------------------------------------------------
@@ -632,6 +640,7 @@ class FoxESSCloudAdapter:
                     break
             await hass.async_add_executor_job(self._inverter.set_schedule, self._groups)
             _record_commanded_mode(hass, mode)
+            _relax_ws_after_mode_write(hass)
             return
 
         # Slow path: build from scratch (initial call or post-recovery)
@@ -668,6 +677,7 @@ class FoxESSCloudAdapter:
         self._groups = groups
         await hass.async_add_executor_job(self._inverter.set_schedule, groups)
         _record_commanded_mode(hass, mode)
+        _relax_ws_after_mode_write(hass)
 
     async def remove_override(
         self,
@@ -694,6 +704,7 @@ class FoxESSCloudAdapter:
         # Feed-in) made get_current_mode report a non-SelfUse mode.
         _record_commanded_mode(hass, mode, kind=CommandKind.REMOVE)
         self._groups = []
+        _relax_ws_after_mode_write(hass)
         # Opt-in scheduler handback (issues #16, #4), and strictly LAST.
         # The group removal above must have succeeded first: turning the
         # Mode Scheduler off with a forced group still on the device would
@@ -1112,6 +1123,8 @@ class FoxESSEntityAdapter:
                     severity="error",
                 )
                 raise
+
+        _relax_ws_after_mode_write(hass)
 
     async def remove_override(
         self,
