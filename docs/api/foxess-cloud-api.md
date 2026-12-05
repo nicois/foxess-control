@@ -306,13 +306,26 @@ Response (`result`):
 ```json
 {
   "data": [
-    {"plantId": "...", "name": "...", ...}
+    {"stationID": "...", "name": "...", ...}
   ],
   "currentPage": 1,
   "pageSize": 10,
   "total": 1
 }
 ```
+
+The list is not ordered by the integration's configured inverter. The
+plant id on the real-time WebSocket (`plantId` query parameter) must be
+the `stationID` of the plant that contains that serial. Read it from
+the device record (`POST /op/v0/device/list` or
+`GET /op/v0/device/detail`, field `stationID` next to `deviceSN`). When
+those records omit `stationID`, `GET /op/v0/plant/detail?id=<stationID>`
+lists `modules[].deviceSN` for one plant. An account with a single
+plant can use that plant directly. An account with several plants must
+not assume `data[0]` is the configured inverter — `/op/v0/device/real/query`
+is already addressed by `sn`, but the WebSocket is addressed only by
+plant id (upstream issue #51). If no plant contains the serial, leave
+the WebSocket down.
 
 ### `GET /op/v0/device/detail?sn=<deviceSN>`
 
@@ -325,7 +338,9 @@ for `fdPwr` on every model** — see
 device-declared limit (`C-042`).
 
 Other useful fields: `deviceType` (model name string),
-`hasBattery`, `hasPV`, `status`, `productType`, and
+`hasBattery`, `hasPV`, `status`, `productType`,
+`stationID` (the plant this inverter belongs to — required to open
+the right WebSocket when the account has more than one plant), and
 `function` (a capability map, e.g. `{"scheduler": true}` — false on
 devices with no scheduler at all, such as batteryless
 micro-inverters).
