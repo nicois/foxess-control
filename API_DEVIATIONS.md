@@ -193,7 +193,9 @@ the SelfUse window must start after the preceding slot ends.
 **Actual behaviour:** Sending `fdSoc` below `11` causes errno `40257`. Additionally,
 `minSocOnGrid` must be less than or equal to `fdSoc`, otherwise the same error occurs.
 This module clamps values accordingly: `fdSoc = max(fdSoc, 11)` and
-`minSocOnGrid = min(minSocOnGrid, fdSoc)`.
+`minSocOnGrid = min(minSocOnGrid, fdSoc)`. In a `SelfUse` group `fdSoc`
+has no effect, so `fdSoc` is first raised to `minSocOnGrid` and the floor
+is kept (issue #59).
 
 ## Scheduler Enable — extra fields are rejected
 
