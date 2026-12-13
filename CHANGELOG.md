@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **Self Use keeps your Min SoC on grid after a smart session (issue #59).** When a smart charge or discharge ended and no other schedule group was left, the integration wrote an all-day Self Use group whose `minSocOnGrid` was 11 % instead of the configured **Min SoC on Grid** (15 % in the report). The FoxESS API requires `minSocOnGrid <= fdSoc`, and the Self Use group was written with `fdSoc` at the API minimum of 11, so the floor was clamped down to it and the battery discharged to 11 % overnight. `fdSoc` has no effect in Self Use, so it is now raised to the floor instead. Self Use groups that are re-written while another group is changed keep their floor the same way. Force charge and force discharge are unchanged. If you use **Release the inverter when idle**, the Min SoC it captured may be 11 %: once a session has ended with this fix, turn the option off and on to capture your floor again.
+
 ## 1.0.23-beta.2
 
 Includes everything tagged as 1.0.23-beta.1, which was not published because CI failed on it (formatting only).

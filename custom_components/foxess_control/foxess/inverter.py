@@ -976,7 +976,8 @@ class Inverter:
             api_min_soc: Minimum fdSoc accepted by the API (default 11).
 
         The FoxESS API requires ``fdSoc >= api_min_soc`` and
-        ``minSocOnGrid <= fdSoc``.
+        ``minSocOnGrid <= fdSoc``.  In Self Use ``fdSoc`` is raised to the
+        floor; in every other mode the floor is clamped to ``fdSoc``.
         """
         if fd_pwr is None:
             fd_pwr = self.max_power_w
@@ -986,6 +987,10 @@ class Inverter:
             fd_soc = 100
 
         fd_soc = max(fd_soc, api_min_soc)
+        if mode == WorkMode.SELF_USE:
+            # fdSoc drives nothing in Self Use: raise it to the floor rather
+            # than lowering the user's floor to it (issue #59, P-002).
+            fd_soc = max(fd_soc, min_soc_on_grid)
         min_soc_on_grid = min(min_soc_on_grid, fd_soc)
 
         group: ScheduleGroup = {
