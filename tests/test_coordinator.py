@@ -33,7 +33,13 @@ def _make_coordinator(
     hass.data = {}
     if inverter is None:
         inverter = MagicMock(spec=Inverter)
-    with patch("homeassistant.helpers.frame.report_usage"):
+    with (
+        patch("homeassistant.helpers.frame.report_usage"),
+        patch(
+            "custom_components.foxess_control.coordinator.async_track_time_change",
+            return_value=MagicMock(),
+        ),
+    ):
         coord = FoxESSDataCoordinator(hass, inverter, update_interval)
     return coord
 
@@ -145,6 +151,40 @@ class TestWorkMode:
         assert result["pvPower"] == 3.2
         # Work mode should be None (not raise)
         assert result["_work_mode"] is None
+        inv.clear_schedule_cache.assert_called_once()
+
+    def test_minute_boundary_updates_cached_mode_without_rest(self) -> None:
+        """12:00 ForceCharge appears without another scheduler read.
+
+        WebSocket frames do not carry work mode. The sensor otherwise
+        waits for the REST poll (default 5 min).
+        """
+        import datetime
+
+        inv = MagicMock(spec=Inverter)
+
+        def _at(now: datetime.datetime) -> WorkMode:
+            if now.hour == 12:
+                return WorkMode.FORCE_CHARGE
+            return WorkMode.SELF_USE
+
+        inv.work_mode_at.side_effect = _at
+        coord = _make_coordinator(inverter=inv)
+        coord.data = {"_work_mode": "SelfUse", "SoC": 48.0, "_data_source": "ws"}
+        listeners = MagicMock()
+
+        with patch.object(coord, "async_update_listeners", listeners):
+            coord._on_work_mode_minute(datetime.datetime(2026, 11, 30, 12, 0, 1))
+
+            assert coord.data["_work_mode"] == "ForceCharge"
+            assert coord.data["_data_source"] == "ws"
+            inv.get_current_mode.assert_not_called()
+            inv.get_schedule.assert_not_called()
+            listeners.assert_called_once()
+
+            listeners.reset_mock()
+            coord._on_work_mode_minute(datetime.datetime(2026, 11, 30, 12, 1, 0))
+            listeners.assert_not_called()
 
 
 class TestInjectRealtimeData:
