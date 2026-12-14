@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import logging
 import os
-from typing import TYPE_CHECKING, Any
+from collections.abc import Mapping
+from typing import Any
 
 import requests
 import voluptuous as vol
@@ -15,6 +16,7 @@ from homeassistant.config_entries import (
     OptionsFlow,
 )
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
     SelectOptionDict,
@@ -42,6 +44,7 @@ from .const import (
     CONF_FEEDIN_ENERGY_ENTITY,
     CONF_FEEDIN_POWER_ENTITY,
     CONF_GRID_CONSUMPTION_POWER_ENTITY,
+    CONF_INVERTER_POWER,
     CONF_LOADS_POWER_ENTITY,
     CONF_LOCAL_TOKEN,
     CONF_LOCAL_URL,
@@ -75,9 +78,6 @@ from .smart_battery.config_flow_base import (
     entity_mapping_schema,
 )
 
-if TYPE_CHECKING:
-    from collections.abc import Mapping
-
 # Map foxess_modbus original_name → our CONF_* key.
 _MODBUS_NAME_MAP: dict[str, str] = {
     "Work Mode": CONF_WORK_MODE_ENTITY,
@@ -96,11 +96,88 @@ _MODBUS_NAME_MAP: dict[str, str] = {
 }
 
 
+def _configured_serial(entry: ConfigEntry) -> str | None:
+    """Return the inverter serial stored on a config entry, if any.
+
+    ``ConfigEntry.data`` is a ``MappingProxyType``, not a ``dict``.
+    Treating only a plain dict as readable made the serial look missing,
+    so any foxess_modbus entry (including another site's) was treated as
+    this inverter.
+    """
+    data = entry.data
+    raw = data.get(CONF_DEVICE_SERIAL) if isinstance(data, Mapping) else None
+    if isinstance(raw, str) and raw.strip():
+        return raw.strip()
+    return None
+
+
+def _entity_belongs_to_serial(hass: HomeAssistant, entity: Any, serial: str) -> bool:
+    """True when a foxess_modbus entity belongs to *serial*.
+
+    A device ``serial_number`` is authoritative. Otherwise the serial has
+    to appear in the entity or device identity. Entities that cannot be
+    tied to this serial are excluded, so another site's inverter is not
+    pre-filled into the mapping form.
+    """
+    wanted = serial.strip().upper()
+    device = None
+    device_id = getattr(entity, "device_id", None)
+    if isinstance(device_id, str) and device_id:
+        device = dr.async_get(hass).async_get(device_id)
+    if device is not None:
+        recorded = getattr(device, "serial_number", None)
+        if isinstance(recorded, str) and recorded.strip():
+            return recorded.strip().upper() == wanted
+    parts: list[str] = []
+    for value in (
+        getattr(entity, "unique_id", None),
+        getattr(entity, "entity_id", None),
+        getattr(entity, "original_name", None),
+        getattr(device, "name", None) if device is not None else None,
+        getattr(device, "name_by_user", None) if device is not None else None,
+    ):
+        if isinstance(value, str) and value:
+            parts.append(value)
+    if device is not None:
+        for ident in getattr(device, "identifiers", ()) or ():
+            if not isinstance(ident, tuple | list):
+                continue
+            for part in ident:
+                if isinstance(part, str) and part:
+                    parts.append(part)
+    return wanted in " ".join(parts).upper()
+
+
 def _detect_foxess_modbus_entities(
     hass: HomeAssistant,
+    serial: str | None = None,
 ) -> dict[str, str]:
-    """Auto-detect foxess_modbus entities from the entity registry."""
-    return detect_entities(hass, "foxess_modbus", _MODBUS_NAME_MAP)
+    """Auto-detect foxess_modbus entities for this inverter.
+
+    With no serial, every foxess_modbus entity is eligible (entity-mode
+    setup, where the user has not named a cloud serial). With a serial,
+    only entities for that inverter are returned.
+    """
+    if not serial or not serial.strip():
+        return detect_entities(hass, "foxess_modbus", _MODBUS_NAME_MAP)
+    wanted = serial.strip()
+
+    def _matches(entity: Any) -> bool:
+        return _entity_belongs_to_serial(hass, entity, wanted)
+
+    return detect_entities(hass, "foxess_modbus", _MODBUS_NAME_MAP, _matches)
+
+
+def _drop_blank_entities(data: dict[str, Any]) -> dict[str, Any]:
+    """Remove entity mappings that were cleared in the form."""
+    cleaned = dict(data)
+    for key in ENTITY_KEYS:
+        if key == CONF_INVERTER_POWER:
+            continue
+        value = cleaned.get(key)
+        if value is None or (isinstance(value, str) and not value.strip()):
+            cleaned.pop(key, None)
+    return cleaned
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -802,11 +879,29 @@ class FoxessControlOptionsFlow(OptionsFlow):
     ) -> ConfigFlowResult:
         """Configure foxess_modbus entity mappings."""
         if user_input is not None:
-            return self.async_create_entry(data={**self._init_data, **user_input})
+            return self.async_create_entry(
+                data={**self._init_data, **_drop_blank_entities(user_input)}
+            )
 
-        detected = _detect_foxess_modbus_entities(self.hass)
+        serial = _configured_serial(self._config_entry)
+        detected = _detect_foxess_modbus_entities(self.hass, serial)
+        already_entity = bool(self._config_entry.options.get(CONF_WORK_MODE_ENTITY))
+        # Another site's foxess_modbus (or one we cannot tie to this serial)
+        # must not block a cloud setup. Skip the mapping step and stay on
+        # the cloud API. An entry that is already in entity mode still shows
+        # the form so those mappings can be edited or cleared.
+        if serial and not detected and not already_entity:
+            data = dict(self._init_data)
+            for key in ENTITY_KEYS:
+                data.pop(key, None)
+            _LOGGER.info(
+                "No foxess_modbus entity matches inverter serial %s; "
+                "keeping the cloud API and skipping entity mapping",
+                serial,
+            )
+            return self.async_create_entry(data=data)
+
         schema = entity_mapping_schema(self._config_entry, detected)
-
         return self.async_show_form(
             step_id="modbus",
             data_schema=schema,
