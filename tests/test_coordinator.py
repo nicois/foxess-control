@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
-from custom_components.foxess_control.const import POLLED_VARIABLES
+from custom_components.foxess_control.const import DOMAIN, POLLED_VARIABLES
 from custom_components.foxess_control.coordinator import FoxESSDataCoordinator
 from custom_components.foxess_control.domain_data import (
     FoxESSControlData,
@@ -145,6 +145,23 @@ class TestWorkMode:
         assert result["pvPower"] == 3.2
         # Work mode should be None (not raise)
         assert result["_work_mode"] is None
+
+    @pytest.mark.asyncio
+    async def test_rest_poll_relaxes_ws_when_work_mode_changes(self) -> None:
+        inv = MagicMock(spec=Inverter)
+        inv.get_real_time.return_value = {"SoC": 40.0}
+        inv.get_current_mode.return_value = WorkMode.FORCE_CHARGE
+        coord = _make_coordinator(inverter=inv)
+        ws = MagicMock()
+        domain = MagicMock(realtime_ws=ws)
+        domain.web_session = None
+        coord.hass.data[DOMAIN] = domain
+        coord.data = {"_work_mode": "SelfUse", "SoC": 40.0}
+
+        result = await coord._async_update_data()
+
+        assert result["_work_mode"] == "ForceCharge"
+        ws.relax_plausibility.assert_called_once()
 
 
 class TestInjectRealtimeData:

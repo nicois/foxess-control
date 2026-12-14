@@ -53,6 +53,22 @@ def _cfg(hass: HomeAssistant) -> Any:
 # its persistent absence is surfaced as a config error (C-020/C-026).
 _ADDITIONAL_PV_MISSING_LIMIT = 3
 
+
+def relax_ws_plausibility(hass: HomeAssistant) -> None:
+    """Let the live WebSocket accept a power step after a mode change.
+
+    No-op when the socket is down. The >10x filter otherwise holds the
+    last pre-change sample and drops the first frame of a real step.
+    A sustained step is already accepted once the next frame agrees;
+    this opens that window immediately when the mode change is known.
+    """
+    domain_data = hass.data.get(DOMAIN)
+    ws = getattr(domain_data, "realtime_ws", None)
+    relax = getattr(ws, "relax_plausibility", None)
+    if callable(relax):
+        relax()
+
+
 # Issue #41: how long the REST poll may keep returning one cloud sample (an
 # unchanged response ``time``) before it is reported as stale.  Matches the
 # cards' ``STALE_AFTER.api`` (foxess-stale.js), so the badge and the Recent
@@ -405,6 +421,7 @@ class FoxESSDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 min_soc_on_grid,
             )
             domain_data.pending_override_cleanup = None
+            relax_ws_plausibility(self.hass)
             _LOGGER.info("Pending override cleanup succeeded: removed %s", mode.value)
         except Exception:
             _LOGGER.warning(
@@ -537,6 +554,7 @@ class FoxESSDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_update_data(self) -> dict[str, Any]:
         from .foxess.client import FoxESSApiError
 
+        previous_mode = None if self.data is None else self.data.get("_work_mode")
         try:
             data: dict[str, Any] = await self.hass.async_add_executor_job(
                 self._fetch_all
@@ -561,6 +579,9 @@ class FoxESSDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._record_rest_poll_error(err, severity="warning")
                 return dict(self.data)
             raise UpdateFailed(f"Error fetching FoxESS data: {err}") from err
+
+        if self.data is not None and previous_mode != data.get("_work_mode"):
+            relax_ws_plausibility(self.hass)
 
         # Retry pending override cleanup from a previous failed session abort.
         # Stored by listeners when adapter.remove_override() fails (e.g. DNS
