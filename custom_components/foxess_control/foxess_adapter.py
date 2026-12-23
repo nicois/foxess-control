@@ -320,6 +320,9 @@ def _sanitize_group(raw: dict[str, Any]) -> ScheduleGroup:
     if "fdSoc" in group:
         group["fdSoc"] = max(group["fdSoc"], DEFAULT_API_MIN_SOC)
     if "minSocOnGrid" in group and "fdSoc" in group:
+        if group.get("workMode") == WorkMode.SELF_USE.value:
+            # fdSoc drives nothing in Self Use: keep the floor (issue #59).
+            group["fdSoc"] = max(group["fdSoc"], group["minSocOnGrid"])
         group["minSocOnGrid"] = min(group["minSocOnGrid"], group["fdSoc"])
     return group
 

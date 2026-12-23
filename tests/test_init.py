@@ -598,6 +598,27 @@ class TestSanitizeGroup:
         assert result["fdSoc"] == 20
         assert result["minSocOnGrid"] == 20
 
+    def test_self_use_keeps_min_soc_on_grid(self) -> None:
+        """Issue #59: a Self Use group's floor is not lowered to its fdSoc.
+
+        fdSoc does nothing in Self Use, so it is raised to the floor
+        (satisfying C-008) rather than the floor being dropped (P-002).
+        """
+        raw: dict[str, Any] = {
+            "enable": 1,
+            "startHour": 0,
+            "startMinute": 0,
+            "endHour": 23,
+            "endMinute": 59,
+            "workMode": "SelfUse",
+            "minSocOnGrid": 15,
+            "fdSoc": 11,
+            "fdPwr": 10500,
+        }
+        result = _sanitize_group(raw)
+        assert result["minSocOnGrid"] == 15
+        assert result["fdSoc"] == 15
+
 
 class TestIsPlaceholder:
     """Tests for _is_placeholder."""
