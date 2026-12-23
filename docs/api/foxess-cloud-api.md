@@ -805,7 +805,9 @@ violated. **Validate them client-side before writing.**
 - **`fdSoc >= 11`** (`C-008`). Sending `fdSoc < 11` returns
   `errno 40257`. Clamp client-side.
 - **`minSocOnGrid <= fdSoc`** (`C-008`). Same error code on
-  violation. Clamp `minSocOnGrid = min(minSocOnGrid, fdSoc)`.
+  violation. Clamp `minSocOnGrid = min(minSocOnGrid, fdSoc)`. In a
+  `SelfUse` group `fdSoc` has no effect: raise `fdSoc` to `minSocOnGrid`
+  instead, so the user's floor is kept (`P-002`, issue #59).
 - **`fdPwr > 0`** (`C-008`-adjacent). Sending `fdPwr: 0` returns
   `errno 40257` despite the docs implying `0` means "no limit". The
   FoxESS app writes `capacity_kw * 1050` watts as the default; do
@@ -840,6 +842,7 @@ violated. **Validate them client-side before writing.**
      endpoint returns extras (`id`, `properties`, etc.); the write
      endpoint rejects them with `errno 40257`. (`D-014`.)
    - Clamp `fdSoc = max(fdSoc, 11)`.
+   - In a `SelfUse` group, raise `fdSoc = max(fdSoc, minSocOnGrid)`.
    - Clamp `minSocOnGrid = min(minSocOnGrid, fdSoc)`.
 3. **Merge / replace** as needed for the change you want to make.
 4. **Re-validate** invariants (§5 hard invariants).
