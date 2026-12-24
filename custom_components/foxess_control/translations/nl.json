@@ -496,6 +496,10 @@
     "scheduler_handback_unsupported": {
       "title": "Deze omvormer kan de Modusplanner-besturing niet vrijgeven",
       "description": "Teruggave van de planner staat aan, maar **{inverter}** biedt `{endpoint}` niet aan — de enige API-aanroep die de hoofdschakelaar van de Modusplanner kan uitzetten. Home Assistant kan deze omvormer daarom niet teruggeven aan zijn eigen instellingen, en zal dat met deze firmware ook nooit kunnen.\n\nVerder is er niets geraakt: de Modusplanner werkt, en slim laden en ontladen blijven ongewijzigd.\n\nZet **Teruggave van de planner** weer uit in de integratie-opties om deze melding te verwijderen. Voegt een latere firmware-update het endpoint toe, dan verdwijnt de melding vanzelf."
+    },
+    "unowned_schedule_groups": {
+      "title": "Planningsgroepen die niet door deze integratie zijn gemaakt",
+      "description": "De planning van de omvormer bevat deze groepen, waarvan deze versie van FoxESS Control niet heeft vastgelegd dat ze die heeft gemaakt:\n\n{groups}\n\nAls u ze in de FoxESS-app hebt gemaakt, blijven ze ongewijzigd en kunt u deze melding negeren.\n\nZo niet, dan zijn ze mogelijk achtergebleven van een eerdere versie. Ze herhalen zich elke dag totdat ze worden verwijderd: verwijder ze in de FoxESS-app of gebruik de actie `clear_overrides`."
     }
   },
   "selector": {

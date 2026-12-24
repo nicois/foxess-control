@@ -160,6 +160,20 @@ def _record_commanded_mode(
         _LOGGER.debug("Failed to record commanded work mode (non-critical)")
 
 
+def _forget_commanded_mode(hass: HomeAssistant) -> None:
+    """Expect no particular work mode from the inverter."""
+    try:
+        from ._helpers import _dd
+
+        dd = _dd(hass)
+        dd.commanded_work_mode = None
+        dd.commanded_work_mode_at = None
+        dd.commanded_kind = None
+        _clear_schedule_not_applied_issue(hass, DOMAIN)
+    except Exception:  # noqa: BLE001 — recording is best-effort
+        _LOGGER.debug("Failed to clear commanded work mode (non-critical)")
+
+
 def _create_schedule_not_applied_issue(
     hass: HomeAssistant,
     domain: str,
@@ -400,7 +414,11 @@ def _merge_with_existing(
     work_mode: WorkMode,
     force: bool = False,
 ) -> list[ScheduleGroup]:
-    """Fetch the current schedule, remove same-mode groups, and merge."""
+    """Fetch the current schedule, replace our same-mode group, and merge.
+
+    Groups we did not write are kept as they are, whatever their mode: one
+    that overlaps the new window is a conflict (issue #31).
+    """
     schedule = inverter.get_schedule()
     existing: list[dict[str, Any]] = schedule.get("groups", [])
     _LOGGER.debug("Current schedule has %d groups: %s", len(existing), existing)
@@ -411,13 +429,13 @@ def _merge_with_existing(
         if _is_placeholder(raw_group):
             continue
         group = _sanitize_group(raw_group)
-        if group.get("workMode") == work_mode.value:
-            _LOGGER.debug("Removing existing %s group", work_mode.value)
+        if group.get("workMode") == work_mode.value and inverter.ledger.owns(raw_group):
+            _LOGGER.debug("Replacing our %s group", work_mode.value)
             continue
         if group.get("workMode") == WorkMode.SELF_USE.value:
             _LOGGER.debug("Dropping SelfUse baseline group")
             continue
-        group["enable"] = 1
+        group["enable"] = inverter.ledger.enable_for(raw_group)
         if _groups_overlap(group, new_group):
             if force:
                 _LOGGER.debug(
@@ -479,8 +497,12 @@ def _remove_mode_from_schedule(
     inverter: Inverter,
     mode: WorkMode,
     min_soc_on_grid: int,
-) -> None:
-    """Remove all groups of *mode* from the schedule, keeping other modes."""
+) -> bool:
+    """Remove the groups of *mode* that we wrote, keeping everything else.
+
+    Returns whether an enabled group of *mode* that is not ours remains, in
+    which case the inverter may rightly go on reporting that mode.
+    """
     schedule = inverter.get_schedule()
     raw_groups = schedule.get("groups", [])
     _LOGGER.debug(
@@ -491,15 +513,19 @@ def _remove_mode_from_schedule(
     )
     _check_schedule_safe(raw_groups)
     kept: list[ScheduleGroup] = []
+    removed = 0
     for raw_group in raw_groups:
         if _is_placeholder(raw_group):
             continue
-        if raw_group.get("workMode") == mode.value:
+        if raw_group.get("workMode") == mode.value and inverter.ledger.owns(raw_group):
+            removed += 1
             continue
         group = _sanitize_group(raw_group)
-        group["enable"] = 1
+        group["enable"] = inverter.ledger.enable_for(raw_group)
         kept.append(group)
-    if kept:
+    if kept and not removed:
+        _LOGGER.debug("No %s group of ours on the inverter", mode.value)
+    elif kept:
         _LOGGER.debug("After filtering: %d groups remain: %s", len(kept), kept)
         inverter.set_schedule(kept)
     else:
@@ -507,6 +533,7 @@ def _remove_mode_from_schedule(
             "No groups remain after removing %s, reverting to SelfUse", mode.value
         )
         inverter.self_use(min_soc_on_grid)
+    return any(g["workMode"] == mode.value and g["enable"] for g in kept)
 
 
 # ---------------------------------------------------------------------------
@@ -626,14 +653,20 @@ class FoxESSCloudAdapter:
 
         # Fast path: mutate fdPwr and end time in cached groups
         if self._groups:
-            for g in self._groups:
+            # Ours is the last of its mode (_merge_with_existing appends it);
+            # an earlier one belongs to the user.
+            own: ScheduleGroup | None = None
+            for g in reversed(self._groups):
                 if g.get("workMode") == mode.value:
+                    own = g
                     if power_w is not None:
                         g["fdPwr"] = power_w
                     g["endHour"] = safe_end.hour
                     g["endMinute"] = safe_end.minute
                     break
-            await hass.async_add_executor_job(self._inverter.set_schedule, self._groups)
+            await hass.async_add_executor_job(
+                self._inverter.set_schedule, self._groups, own
+            )
             _record_commanded_mode(hass, mode)
             return
 
@@ -669,7 +702,7 @@ class FoxESSCloudAdapter:
             )
             raise
         self._groups = groups
-        await hass.async_add_executor_job(self._inverter.set_schedule, groups)
+        await hass.async_add_executor_job(self._inverter.set_schedule, groups, group)
         _record_commanded_mode(hass, mode)
 
     async def remove_override(
@@ -685,7 +718,7 @@ class FoxESSCloudAdapter:
         already run ``cancel_smart_*`` — so no session is active by the
         time the group comes off.
         """
-        await hass.async_add_executor_job(
+        user_group_remains = await hass.async_add_executor_job(
             _remove_mode_from_schedule,
             self._inverter,
             mode,
@@ -695,7 +728,12 @@ class FoxESSCloudAdapter:
         # the inverter STILL reporting it.  Recording SelfUse here caused a
         # false-positive Repair whenever a standalone managed group (e.g.
         # Feed-in) made get_current_mode report a non-SelfUse mode.
-        _record_commanded_mode(hass, mode, kind=CommandKind.REMOVE)
+        # With the user's own group of the same mode still scheduled, seeing
+        # that mode proves nothing, so watch for nothing.
+        if user_group_remains is True:
+            _forget_commanded_mode(hass)
+        else:
+            _record_commanded_mode(hass, mode, kind=CommandKind.REMOVE)
         self._groups = []
         # Opt-in scheduler handback (issues #16, #4), and strictly LAST.
         # The group removal above must have succeeded first: turning the

@@ -419,6 +419,10 @@
     }
   },
   "issues": {
+    "unowned_schedule_groups": {
+      "title": "Schedule groups not made by this integration",
+      "description": "The inverter's schedule has these override groups, which this version of FoxESS Control has no record of creating:\n\n{groups}\n\nIf you made them in the FoxESS app, they are kept as they are and you can ignore this notice.\n\nIf you did not, they may be left over from an earlier version. They repeat every day until removed: delete them in the FoxESS app, or use the `clear_overrides` action."
+    },
     "unmanaged_work_mode": {
       "title": "Unmanaged work mode detected",
       "description": "The inverter schedule contains a **{work_mode}** group ({time_range}) which is not managed by this integration. FoxESS Control expects Self Use as the default work mode and will not modify the schedule while an unmanaged mode is present.\n\nPlease remove the \"{work_mode}\" schedule group via the FoxESS app, then retry the operation."

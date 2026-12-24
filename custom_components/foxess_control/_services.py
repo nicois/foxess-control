@@ -191,7 +191,7 @@ def _register_services(hass: HomeAssistant) -> None:
                 if g.get("workMode") == mode_filter:
                     continue
                 group = _sanitize_group(g)
-                group["enable"] = 1
+                group["enable"] = inverter.ledger.enable_for(g)
                 kept.append(group)
             if kept:
                 await hass.async_add_executor_job(inverter.set_schedule, kept)
@@ -334,7 +334,7 @@ def _register_services(hass: HomeAssistant) -> None:
                 WorkMode.BACKUP,
                 force,
             )
-            await hass.async_add_executor_job(inverter.set_schedule, groups)
+            await hass.async_add_executor_job(inverter.set_schedule, groups, group)
             _record_commanded_mode(hass, WorkMode.BACKUP)
 
     async def handle_feedin(call: ServiceCall) -> None:
@@ -377,7 +377,7 @@ def _register_services(hass: HomeAssistant) -> None:
                 WorkMode.FEEDIN,
                 force,
             )
-            await hass.async_add_executor_job(inverter.set_schedule, groups)
+            await hass.async_add_executor_job(inverter.set_schedule, groups, group)
             _record_commanded_mode(hass, WorkMode.FEEDIN)
 
     async def _do_smart_discharge(
@@ -503,7 +503,7 @@ def _register_services(hass: HomeAssistant) -> None:
                     WorkMode.FORCE_DISCHARGE,
                     replace_conflicts,
                 )
-                await hass.async_add_executor_job(inverter.set_schedule, groups)
+                await hass.async_add_executor_job(inverter.set_schedule, groups, group)
                 _record_commanded_mode(hass, WorkMode.FORCE_DISCHARGE)
 
         conditions = [
@@ -784,6 +784,7 @@ def _register_services(hass: HomeAssistant) -> None:
                 await hass.async_add_executor_job(
                     inverter.set_schedule,
                     initial_groups,
+                    group,
                 )
                 _record_commanded_mode(hass, WorkMode.FORCE_CHARGE)
 

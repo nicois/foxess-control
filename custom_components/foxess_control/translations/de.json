@@ -492,6 +492,10 @@
     "scheduler_handback_unsupported": {
       "title": "Dieser Wechselrichter kann die Modus-Zeitplan-Steuerung nicht freigeben",
       "description": "Die Rückgabe der Zeitplansteuerung ist aktiviert, aber **{inverter}** stellt `{endpoint}` nicht bereit — den einzigen API-Aufruf, der den Hauptschalter des Modus-Zeitplans ausschalten kann. Home Assistant kann diesen Wechselrichter daher nicht an seine eigenen Einstellungen zurückgeben, und wird es mit dieser Firmware auch nie können.\n\nSonst ist nichts betroffen: der Modus-Zeitplan arbeitet weiter, und intelligentes Laden und Entladen bleiben unverändert.\n\nDeaktivieren Sie **Rückgabe der Zeitplansteuerung** in den Integrationsoptionen, um diesen Hinweis zu entfernen. Falls ein Firmware-Update den Endpunkt später hinzufügt, verschwindet der Hinweis von selbst."
+    },
+    "unowned_schedule_groups": {
+      "title": "Zeitplangruppen, die nicht von dieser Integration stammen",
+      "description": "Der Zeitplan des Wechselrichters enthält diese Gruppen, deren Erstellung diese Version von FoxESS Control nicht verzeichnet hat:\n\n{groups}\n\nWenn Sie sie in der FoxESS-App angelegt haben, bleiben sie unverändert und Sie können diesen Hinweis ignorieren.\n\nAndernfalls stammen sie möglicherweise von einer früheren Version. Sie wiederholen sich täglich, bis sie entfernt werden: Löschen Sie sie in der FoxESS-App oder verwenden Sie die Aktion `clear_overrides`."
     }
   },
   "selector": {

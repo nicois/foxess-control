@@ -189,6 +189,10 @@ class TestSetupEntry:
             patch("custom_components.foxess_control.FoxESSClient"),
             patch("custom_components.foxess_control.Inverter") as mock_inv_cls,
             patch(
+                "custom_components.foxess_control.async_setup_ownership",
+                new_callable=AsyncMock,
+            ),
+            patch(
                 "custom_components.foxess_control._recover_sessions",
                 new_callable=AsyncMock,
             ),
@@ -234,6 +238,10 @@ class TestSetupEntry:
         with (
             patch("custom_components.foxess_control.FoxESSClient"),
             patch("custom_components.foxess_control.Inverter") as mock_inv_cls,
+            patch(
+                "custom_components.foxess_control.async_setup_ownership",
+                new_callable=AsyncMock,
+            ),
             patch(
                 "custom_components.foxess_control._recover_sessions",
                 new_callable=AsyncMock,
@@ -395,6 +403,7 @@ class TestHandleClearOverrides:
     async def test_clear_mode_preserves_auto_disabled_groups(self) -> None:
         """Groups disabled by the API after their window are kept and re-enabled."""
         inv = MagicMock(spec=Inverter)
+        inv.ledger.enable_for.return_value = 1
         inv.get_schedule.return_value = {
             "enable": 1,
             "groups": [

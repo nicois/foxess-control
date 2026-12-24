@@ -110,6 +110,40 @@ without draining the battery), P-006 (exposes a native mode)
 `tests/test_init.py::TestMergeWithExisting::test_overlapping_backup_group_is_a_conflict`,
 `tests/test_schedule_reconcile.py::TestFindOrphanModes::test_backup_group_is_never_an_orphan`
 
+### D-070: Only groups we wrote are ours to change
+**Decision**: Record the mode and window of every schedule group the
+integration writes (`foxess/schedule_ledger.py`, persisted by
+`_schedule_ownership.py`). Only a recorded group is replaced by a new
+session, removed at teardown, or swept at startup. Every other group is
+kept, conflicts if it overlaps a new window, and is listed in the
+`unowned_schedule_groups` repair at startup. `clear_overrides` and
+`replace_conflicts` are explicit, so they still remove any group.
+A disabled group is written back enabled only if its window ended
+between it last being seen on and first being seen off.
+**Context**: Issues #47 and #31. Groups were matched by work mode alone,
+so startup deleted app-made schedules and sessions deleted or enabled the
+user's groups. One user woke to a flat battery and peak-rate import.
+**Rationale**: The schedule format has no owner field, so a separate
+record is the only evidence. It holds the window *as written*, because
+C-027 makes that differ from the session's. FoxESS itself switches a group
+off after its daily window, so "off" alone does not say who did it.
+**Priority served**: P-002 (Respect minimum state of charge), P-005
+(Operational transparency)
+**Trades against**: P-003 marginally: an overlapping user group now stops
+a session from starting instead of being replaced
+**Classification**: safety
+**Known limits**: A disabled group first seen after its window has passed
+is assumed to be FoxESS's doing until its next window shows otherwise. A
+user's change made while Home Assistant is down can be misread the same way.
+During a session, its cached copy of the schedule is rewritten on each power
+change, so edits made in the app meanwhile are lost.
+**Alternatives considered**:
+- Report instead of delete, without a record: rejected; our own leftovers
+  (issue #11) would then never be removed.
+- Remove unrecorded groups once on upgrade: rejected; they are
+  indistinguishable from the user's.
+**Traces**: C-018, C-025; `tests/test_schedule_ownership.py`
+
 ### D-068: Schedule writes default to v0, fall back to v1, and can be pinned
 **Decision**: Schedule writes go to `/op/v0/device/scheduler/enable` by
 default. In `auto` mode (the default), a v0 write refused with errno
