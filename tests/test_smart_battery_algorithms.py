@@ -9,6 +9,8 @@ from __future__ import annotations
 import datetime
 from typing import Any
 
+import pytest
+
 from custom_components.foxess_control.smart_battery.algorithms import (
     DISCHARGE_SAFETY_FACTOR,
     calculate_charge_power,
@@ -474,12 +476,12 @@ class TestCalculateDischargePower:
         # House load assists discharge → lower inverter power needed
         assert with_load < base
 
-    def test_high_consumption_returns_min(self) -> None:
-        # House load exceeds inverter capacity — can't cover it, return min
+    def test_load_above_inverter_capacity_discharges_at_max(self) -> None:
+        # Can't cover the load: full power imports the least (issue #48)
         result = calculate_discharge_power(
             80.0, 20, 10.0, 3.0, 5000, net_consumption_kw=10.0
         )
-        assert result == 100
+        assert result == 5000
 
     def test_consumption_floor_prevents_grid_import(self) -> None:
         # Paced power would be below 3kW house load → floor at 3kW
@@ -488,12 +490,31 @@ class TestCalculateDischargePower:
         )
         assert result >= 3000
 
-    def test_consumption_floor_not_applied_when_exceeds_max(self) -> None:
-        # 6kW consumption > 5kW max power — floor can't help, return min
+    @pytest.mark.parametrize("load_kw", [3.0, 3.5, 6.0])
+    def test_floor_above_max_power_discharges_at_max(self, load_kw: float) -> None:
+        """Issue #48: a floor above the maximum was skipped, not capped.
+
+        On a 5 kW inverter a 3.5 kW load needs a 5.25 kW floor.  Dropping it
+        left the paced power below the load, importing from the grid (P-001).
+        """
         result = calculate_discharge_power(
-            25.0, 20, 10.0, 3.0, 5000, net_consumption_kw=6.0
+            25.0, 20, 10.0, 3.0, 5000, net_consumption_kw=load_kw
         )
-        assert result == 100
+        assert result == min(int(load_kw * 1500), 5000)
+
+    def test_floor_above_max_power_with_feedin_budget_spent(self) -> None:
+        """The early return for a spent feed-in budget had the same gap."""
+        result = calculate_discharge_power(
+            80.0,
+            20,
+            10.0,
+            3.0,
+            5000,
+            net_consumption_kw=0.0,
+            consumption_peak_kw=4.0,
+            feedin_remaining_kwh=0.0,
+        )
+        assert result == 5000
 
 
 class TestDischargePowerPeakSafetyFloor:
@@ -514,7 +535,7 @@ class TestDischargePowerPeakSafetyFloor:
 
     def test_peak_floor_clamped_to_max_power(self) -> None:
         # Peak 12kW → floor at 18kW but max is 15kW.
-        # Safety floor > max_power → floor skipped (grid import unavoidable).
+        # Safety floor > max_power → capped at max_power (issue #48).
         result = calculate_discharge_power(
             90.0,
             30,
@@ -524,7 +545,7 @@ class TestDischargePowerPeakSafetyFloor:
             net_consumption_kw=0.5,
             consumption_peak_kw=12.0,
         )
-        assert result <= 15000
+        assert result == 15000
 
     def test_no_peak_uses_current_only(self) -> None:
         # No peak → floor at current * 1.5 = 0.75kW, pacing dominates
