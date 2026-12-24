@@ -492,6 +492,10 @@
     "scheduler_handback_unsupported": {
       "title": "Cet onduleur ne peut pas rendre le contrôle du Planificateur de modes",
       "description": "La restitution du planificateur est activée, mais **{inverter}** ne propose pas `{endpoint}` — le seul appel d'API capable de désactiver l'interrupteur principal du Planificateur de modes. Home Assistant ne peut donc pas rendre cet onduleur à ses propres réglages, et ne le pourra jamais avec ce micrologiciel.\n\nRien d'autre n'est touché : le Planificateur de modes fonctionne, et la charge et la décharge intelligentes sont inchangées.\n\nDésactivez **Restitution du planificateur** dans les options de l'intégration pour écarter cet avis. Si une mise à jour du micrologiciel ajoute l'endpoint plus tard, l'avis disparaîtra de lui-même."
+    },
+    "unowned_schedule_groups": {
+      "title": "Groupes de planification non créés par cette intégration",
+      "description": "La planification de l'onduleur contient ces groupes, que cette version de FoxESS Control n'a pas enregistrés comme siens :\n\n{groups}\n\nSi vous les avez créés dans l'application FoxESS, ils sont conservés tels quels et vous pouvez ignorer cet avis.\n\nSinon, ils proviennent peut-être d'une version antérieure. Ils se répètent chaque jour jusqu'à leur suppression : supprimez-les dans l'application FoxESS ou utilisez l'action `clear_overrides`."
     }
   },
   "selector": {

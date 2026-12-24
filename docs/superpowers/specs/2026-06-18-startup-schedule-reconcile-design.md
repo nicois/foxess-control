@@ -197,6 +197,9 @@ claim about which failure path produced the reporter's orphan.
 
 ## Known limitation — manual managed groups are removed
 
+> **Superseded by D-070.** The integration now records the groups it writes,
+> and this reconcile removes only those. Others are listed in a repair.
+
 Coverage is matched on **work mode only** (mirroring the in-session
 `_has_matching_schedule_group` invariant), not on the exact schedule window.
 This is required for correctness: `_build_override_group` sets a group's

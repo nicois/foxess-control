@@ -492,6 +492,10 @@
     "scheduler_handback_unsupported": {
       "title": "Ten falownik nie może zwolnić kontroli Harmonogramu trybów",
       "description": "Zwrot kontroli harmonogramu jest włączony, ale **{inverter}** nie udostępnia `{endpoint}` — jedynego wywołania API, które może wyłączyć przełącznik główny Harmonogramu trybów. Dlatego Home Assistant nie może zwrócić tego falownika jego własnym ustawieniom i przy tym oprogramowaniu nigdy nie będzie mógł.\n\nNic innego nie jest naruszone: Harmonogram trybów działa, a inteligentne ładowanie i rozładowanie pozostają bez zmian.\n\nWyłącz **Zwrot kontroli harmonogramu** w opcjach integracji, aby usunąć to powiadomienie. Jeśli późniejsza aktualizacja oprogramowania doda ten endpoint, powiadomienie zniknie samo."
+    },
+    "unowned_schedule_groups": {
+      "title": "Grupy harmonogramu nieutworzone przez tę integrację",
+      "description": "Harmonogram falownika zawiera poniższe grupy, których utworzenia ta wersja FoxESS Control nie ma w swoich zapisach:\n\n{groups}\n\nJeśli utworzono je w aplikacji FoxESS, pozostają bez zmian i można zignorować to powiadomienie.\n\nJeśli nie, mogą być pozostałością po wcześniejszej wersji. Powtarzają się codziennie, dopóki nie zostaną usunięte: usuń je w aplikacji FoxESS lub użyj akcji `clear_overrides`."
     }
   },
   "selector": {
