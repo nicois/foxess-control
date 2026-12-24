@@ -4,6 +4,7 @@
 
 ### Fixed
 - **Schedules you make in the FoxESS app are no longer deleted or switched on (issues #47, #31).** The integration used to recognise its own schedule groups by work mode alone. So starting Home Assistant deleted any ForceCharge, ForceDischarge or Feed-in group made in the app; a smart session deleted your other groups of its mode; and groups you had switched off were switched back on. It now records each group it writes, and replaces or removes only those. A group FoxESS switched off because its window had passed is still written back on, so daily schedules keep repeating; one you switched off stays off. `clear_overrides` still removes everything it did before.
+- **Discharge no longer drops below the house load when the load is high (issue #48).** Discharge power is kept at 1.5 × the peak house load to avoid importing. When that came to more than the maximum power, it was ignored instead of capped, so with `power: 5000` and a 3.5 kW load, discharge fell to about 1.6 kW and the rest came from the grid. It now runs at the maximum power.
 
 ### Changed
 - **A window that overlaps your own group of the same mode is now a conflict.** It used to replace your group silently. The action now fails with the same error as for other modes, unless you set `replace_conflicts`. This applies to groups that are switched off too.
