@@ -1,0 +1,44 @@
+{
+  "commentTypes": [
+    "logic",
+    "syntax"
+  ],
+  "autoReview": [
+    "open"
+  ],
+  "effort": "base",
+  "ignorePatterns": "custom_components/foxess_control/smart_battery/**",
+  "instructions": "Home Assistant integration that controls real home batteries: a wrong schedule write can cost the user money or drain the battery. CLAUDE.md lists priorities P-001 to P-007 (lower number wins) and constraints C-NNN; cite the ID when a change breaks one. Formatting, typing and layering are already enforced in CI by ruff, mypy and semgrep, so don't comment on them. custom_components/foxess_control/smart_battery/ is a generated copy of smart_battery/ and is not reviewed separately.",
+  "rules": [
+    {
+      "id": "no-grid-import",
+      "severity": "high",
+      "scope": [
+        "smart_battery/**",
+        "custom_components/foxess_control/**"
+      ],
+      "rule": "Flag any path where forced discharge can run below house load, continue at or below the minimum SoC, or keep running after its session has ended or failed (P-001, P-002, C-001, C-002, C-024, C-025)."
+    },
+    {
+      "id": "schedule-ownership",
+      "severity": "high",
+      "scope": [
+        "custom_components/foxess_control/**"
+      ],
+      "rule": "Schedule writes replace the inverter's whole schedule. Groups this integration did not write must be sent back unchanged, unless the user explicitly asked to clear or replace them (D-070, C-018)."
+    },
+    {
+      "id": "regression-test",
+      "severity": "medium",
+      "rule": "A bug fix needs a test in the same pull request that would fail without it. A new parameter on a tested function needs test cases. Tests must not use fixed sleeps or swallow exceptions."
+    },
+    {
+      "id": "translations",
+      "severity": "medium",
+      "scope": [
+        "custom_components/foxess_control/**"
+      ],
+      "rule": "A new user-visible string must be added to strings.json and to every file in translations/, not only en.json."
+    }
+  ]
+}
