@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.23-beta.4
 
 ### Fixed
 - **Schedules you make in the FoxESS app are no longer deleted or switched on (issues #47, #31).** The integration used to recognise its own schedule groups by work mode alone. So starting Home Assistant deleted any ForceCharge, ForceDischarge or Feed-in group made in the app; a smart session deleted your other groups of its mode; and groups you had switched off were switched back on. It now records each group it writes, and replaces or removes only those. A group FoxESS switched off because its window had passed is still written back on, so daily schedules keep repeating; one you switched off stays off. `clear_overrides` still removes everything it did before.
