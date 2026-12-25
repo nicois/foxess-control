@@ -496,6 +496,10 @@
     "scheduler_handback_unsupported": {
       "title": "此逆变器无法释放模式计划器控制",
       "description": "计划器交还已开启，但 **{inverter}** 不提供 `{endpoint}`，而这是唯一能关闭模式计划器主开关的 API 调用。因此 Home Assistant 无法将此逆变器交回其自身设置，在此固件上也永远无法做到。\n\n其余一切不受影响：模式计划器正常工作，智能充电和放电保持不变。\n\n在集成选项中将 **计划器交还** 重新关闭即可消除此提示。如果以后的固件更新增加了该端点，此提示会自行消失。"
+    },
+    "unowned_schedule_groups": {
+      "title": "并非由本集成创建的排程组",
+      "description": "逆变器排程中包含以下组，此版本的 FoxESS Control 没有创建它们的记录：\n\n{groups}\n\n如果是您在 FoxESS 应用中创建的，它们将保持原样，您可以忽略此提示。\n\n如果不是，它们可能是早期版本遗留的，并会每天重复，直到被删除：请在 FoxESS 应用中删除，或使用 `clear_overrides` 操作。"
     }
   },
   "selector": {

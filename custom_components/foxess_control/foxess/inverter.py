@@ -12,6 +12,7 @@ from ..smart_battery.events import SCHEDULE_WRITE, emit_event
 from ..smart_battery.logging import attach_diagnostic_context
 from ..smart_battery.types import MinSocSettings, ScheduleGroup, WorkMode
 from .client import FoxESSApiError
+from .schedule_ledger import ScheduleLedger
 
 if TYPE_CHECKING:
     from .client import FoxESSClient
@@ -183,6 +184,12 @@ class Inverter:
         # failure is distinguishable from a current one (C-020): without it
         # every report that ever had one bad write would look broken.
         self.last_write_ok_at: str | None = None
+        self._ledger = ScheduleLedger()
+
+    @property
+    def ledger(self) -> ScheduleLedger:
+        """Which schedule groups are ours (issues #47, #31)."""
+        return self._ledger
 
     @property
     def max_power_w(self) -> int:
@@ -501,6 +508,7 @@ class Inverter:
             sched: dict[str, Any] = {"enable": 0, "groups": []}
         else:
             sched = result
+        self._ledger.observe(sched.get("groups") or [])
         self._schedule_cache = sched
         return sched
 
@@ -1052,14 +1060,22 @@ class Inverter:
             "fdSoc": fd_soc,
             "fdPwr": fd_pwr,
         }
+        self._ledger.claim(group)
         self._post_schedule([group], call_site="Inverter.set_work_mode")
 
-    def set_schedule(self, groups: list[ScheduleGroup]) -> None:
+    def set_schedule(
+        self, groups: list[ScheduleGroup], own: ScheduleGroup | None = None
+    ) -> None:
         """Set arbitrary scheduler time segments for fine-grained control.
 
         Each group dict should have: enable, startHour, startMinute,
         endHour, endMinute, workMode, minSocOnGrid, fdSoc, fdPwr.
+
+        *own* is the one group in *groups* this integration is adding or
+        updating, if any; the rest are passed through for their owner.
         """
+        if own is not None:
+            self._ledger.claim(own)
         self._post_schedule(list(groups), call_site="Inverter.set_schedule")
 
     # --- Convenience methods ---
