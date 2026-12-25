@@ -61,8 +61,11 @@ The simulator (`simulator/`) is a standalone aiohttp server that emulates the Fo
 | Path | Purpose |
 |------|---------|
 | `/op/v0/device/list` | Device discovery |
+| `/op/v0/device/detail` | Device metadata, including `stationID` |
 | `/op/v0/device/real/query` | Real-time power data |
 | `/op/v0/device/battery/soc/get` | Battery SoC |
+| `/op/v0/plant/list` | Plants on the account |
+| `/op/v0/plant/detail` | One plant and its inverter modules |
 | `/dew/v0/wsmaitian` | WebSocket real-time stream |
 | `/c/v0/user/login` | Web portal auth |
 | `/sim/set` | Backchannel: set inverter state |
@@ -91,6 +94,19 @@ Faults accept a `count` parameter: the fault auto-clears after that many request
 ### State Model
 
 The simulator models: battery SoC with charge/discharge taper curves, solar/load/grid power flows, schedule groups with time-based mode switching, and cumulative energy counters. Fuzzing (±2% jitter) is enabled by default.
+
+The default account has one plant (`sim-plant-001`) and one inverter (`SIM0001`). Set `plants` via `/sim/set` to model several plants and which inverter belongs to each:
+
+```json
+{
+  "plants": [
+    {"stationID": "plant-h3", "name": "Other site", "devices": [{"deviceSN": "H3PROSERIAL"}]},
+    {"stationID": "plant-kh10", "name": "Home", "devices": [{"deviceSN": "SIM0001"}]}
+  ]
+}
+```
+
+`device_list_omits_station` and `device_detail_omits_station` drop `stationID` from those records so lookup has to use `/op/v0/plant/detail`.
 
 ## E2E Test Infrastructure
 

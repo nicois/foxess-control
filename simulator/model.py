@@ -68,6 +68,17 @@ def _jitter(value: float, pct: float = 0.02) -> float:
     return value * (1.0 + random.uniform(-pct, pct))
 
 
+def _device_serial(device: object) -> str | None:
+    """Serial from a plant device entry (dict or bare string)."""
+    if isinstance(device, str) and device.strip():
+        return device.strip()
+    if isinstance(device, dict):
+        serial = device.get("deviceSN")
+        if isinstance(serial, str) and serial.strip():
+            return serial.strip()
+    return None
+
+
 @dataclass
 class InverterModel:
     """Simulated FoxESS inverter.
@@ -82,6 +93,14 @@ class InverterModel:
     plant_id: str = "sim-plant-001"
     battery_id: str = "sim-battery-id-001"
     battery_sn: str = "SIM0001BAT001"
+    # Account plants for discovery endpoints. Empty means a single plant
+    # synthesised from ``plant_id`` / ``device_sn``. Each item is
+    # ``{"stationID", "name", "devices": [{"deviceSN", "moduleSN"?}]}``.
+    plants: list[dict[str, Any]] = field(default_factory=list)
+    # Omit ``stationID`` so plant lookup has to fall through to detail /
+    # plant-module matching, matching incomplete Open API records.
+    device_list_omits_station: bool = False
+    device_detail_omits_station: bool = False
 
     # Model name reported as ``deviceType`` by /op/v0/device/detail
     # (e.g. "KH10", "H3-12.0-M").  ``None`` models a device-detail
@@ -378,6 +397,128 @@ class InverterModel:
         if self.device_type is not None:
             detail["deviceType"] = self.device_type
         return detail
+
+    def plant_configs(self) -> list[dict[str, Any]]:
+        """Plants on this account, synthesising the default single plant."""
+        if self.plants:
+            return [plant for plant in self.plants if isinstance(plant, dict)]
+        return [
+            {
+                "stationID": self.plant_id,
+                "name": "Sim plant",
+                "devices": [{"deviceSN": self.device_sn}],
+            }
+        ]
+
+    def listed_plants(self) -> list[dict[str, Any]]:
+        """Rows for ``/op/v0/plant/list``."""
+        rows: list[dict[str, Any]] = []
+        for plant in self.plant_configs():
+            station_id = plant.get("stationID")
+            if not isinstance(station_id, str) or not station_id.strip():
+                continue
+            name = plant.get("name")
+            rows.append(
+                {
+                    "stationID": station_id,
+                    "name": name if isinstance(name, str) else station_id,
+                }
+            )
+        return rows
+
+    def listed_devices(self) -> list[dict[str, Any]]:
+        """Rows for ``/op/v0/device/list``, optionally without stationID."""
+        rows: list[dict[str, Any]] = []
+        for plant in self.plant_configs():
+            station_id = plant.get("stationID")
+            devices = plant.get("devices")
+            if not isinstance(devices, list):
+                continue
+            for device in devices:
+                serial = _device_serial(device)
+                if serial is None:
+                    continue
+                row: dict[str, Any] = {"deviceSN": serial}
+                if (
+                    not self.device_list_omits_station
+                    and isinstance(station_id, str)
+                    and station_id.strip()
+                ):
+                    row["stationID"] = station_id
+                rows.append(row)
+        return rows
+
+    def find_device(self, serial: str) -> tuple[dict[str, Any], dict[str, Any]] | None:
+        """Return ``(plant, device)`` for *serial*, or None."""
+        wanted = serial.strip().upper()
+        if not wanted:
+            return None
+        for plant in self.plant_configs():
+            devices = plant.get("devices")
+            if not isinstance(devices, list):
+                continue
+            for device in devices:
+                found = _device_serial(device)
+                if found is not None and found.strip().upper() == wanted:
+                    device_row = (
+                        device if isinstance(device, dict) else {"deviceSN": found}
+                    )
+                    return plant, device_row
+        return None
+
+    def get_device_detail_for(self, serial: str | None) -> dict[str, Any] | None:
+        """Device detail for *serial*, or the primary inverter when omitted.
+
+        Returns None when *serial* is not on any configured plant.
+        """
+        if serial is None or not str(serial).strip():
+            detail = self.get_device_detail_response()
+            detail["deviceSN"] = self.device_sn
+            if not self.device_detail_omits_station:
+                detail["stationID"] = self.plant_id
+            return detail
+        found = self.find_device(str(serial))
+        if found is None:
+            return None
+        plant, device = found
+        detail = self.get_device_detail_response()
+        detail["deviceSN"] = _device_serial(device) or str(serial)
+        station_id = plant.get("stationID")
+        if (
+            not self.device_detail_omits_station
+            and isinstance(station_id, str)
+            and station_id.strip()
+        ):
+            detail["stationID"] = station_id
+        return detail
+
+    def get_plant_detail(self, station_id: str) -> dict[str, Any] | None:
+        """``/op/v0/plant/detail`` payload, including module serials."""
+        wanted = station_id.strip()
+        for plant in self.plant_configs():
+            current = plant.get("stationID")
+            if not isinstance(current, str) or current.strip() != wanted:
+                continue
+            modules: list[dict[str, Any]] = []
+            devices = plant.get("devices")
+            if isinstance(devices, list):
+                for device in devices:
+                    serial = _device_serial(device)
+                    if serial is None:
+                        continue
+                    module: dict[str, Any] = {"deviceSN": serial}
+                    if isinstance(device, dict):
+                        module_sn = device.get("moduleSN")
+                        if isinstance(module_sn, str) and module_sn.strip():
+                            module["moduleSN"] = module_sn
+                    modules.append(module)
+            name = plant.get("name")
+            return {
+                "stationID": current,
+                "stationName": name if isinstance(name, str) else current,
+                "modules": modules,
+            }
+        return None
 
     def get_scheduler_properties_response(self) -> dict[str, Any]:
         """Build the ``/op/v3/device/scheduler/get`` result."""
@@ -902,6 +1043,9 @@ class InverterModel:
             "device_sn": self.device_sn,
             "device_type": self.device_type,
             "plant_id": self.plant_id,
+            "plants": self.plant_configs(),
+            "device_list_omits_station": self.device_list_omits_station,
+            "device_detail_omits_station": self.device_detail_omits_station,
             "fd_pwr_max_w": self.fd_pwr_limit_w(),
             "schedule_write_versions": list(self.schedule_write_versions),
             "schedule_rejected_versions": list(self.schedule_rejected_versions),
