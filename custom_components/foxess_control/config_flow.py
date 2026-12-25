@@ -470,13 +470,11 @@ class FoxessControlConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors["base"] = "ws_connect_failed"
 
         if not errors and plant_id is not None:
-            raw_serial = self._api_data.get(CONF_DEVICE_SERIAL)
             ws = FoxESSRealtimeWS(
                 plant_id,
                 session,
                 on_data=lambda _: None,  # type: ignore[arg-type,return-value]
                 on_disconnect=lambda: None,
-                device_sn=raw_serial if isinstance(raw_serial, str) else None,
             )
             try:
                 await ws.async_connect()

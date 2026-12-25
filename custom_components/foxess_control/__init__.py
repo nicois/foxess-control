@@ -1217,8 +1217,6 @@ async def _maybe_start_realtime_ws(hass: HomeAssistant) -> None:
             return (False, 0.0)
         return (True, coordinator.additional_pv_kw)
 
-    raw_serial = entry.data.get(CONF_DEVICE_SERIAL)
-    device_sn = raw_serial if isinstance(raw_serial, str) else None
     ws = FoxESSRealtimeWS(
         plant_id,
         web_session,
@@ -1227,7 +1225,6 @@ async def _maybe_start_realtime_ws(hass: HomeAssistant) -> None:
         ws_url=_ws_url,
         should_reconnect=_should_reconnect,
         additional_pv=_additional_pv,
-        device_sn=device_sn,
     )
     try:
         await ws.async_connect()
