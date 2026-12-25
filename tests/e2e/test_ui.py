@@ -181,10 +181,12 @@ def _safe_screenshot(
       to the DOM")`` — the original handle's target is gone,
     - ``PlaywrightError("Execution context was destroyed, most likely
       because of a navigation")`` — full navigation mid-screenshot,
+    - ``PlaywrightError("... Cannot find context with specified id")`` —
+      the same, reported by Chromium rather than Playwright,
     - ``PlaywrightError("Target closed")`` — tab/frame torn down.
 
-    All three are the same root cause (DOM swap between resolve and
-    use) and all three recover on a fresh locator.  On each, we wait
+    All are the same root cause (DOM swap between resolve and
+    use) and all recover on a fresh locator.  On each, we wait
     for ``domcontentloaded`` (best-effort) to let the new context
     attach, then re-resolve the locator and retry.  Observed on Flaky
     Test Detection run 24994690563 against
@@ -206,6 +208,7 @@ def _safe_screenshot(
     _RETRYABLE = (
         "Element is not attached to the DOM",
         "Execution context was destroyed",
+        "Cannot find context with specified id",
         "Target closed",
     )
     last_exc: PlaywrightError | None = None
