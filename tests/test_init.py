@@ -386,6 +386,7 @@ class TestMergeWithExisting:
     def test_auto_disabled_group_re_enabled(self) -> None:
         """Groups disabled by the API after their window are re-enabled."""
         inverter = MagicMock(spec=Inverter)
+        inverter.ledger.enable_for.return_value = 1
         inverter.get_schedule.return_value = {
             "enable": 1,
             "groups": [
@@ -1016,6 +1017,7 @@ class TestRemoveModeFromSchedule:
             "groups": [
                 {"workMode": "Invalid", "enable": 0},
                 self._make_group("ForceCharge", 2, 6),
+                self._make_group("ForceDischarge", 17, 20),
             ]
         }
 
@@ -1026,11 +1028,13 @@ class TestRemoveModeFromSchedule:
         assert len(groups) == 1
         assert groups[0]["workMode"] == "ForceCharge"
 
-    def test_re_enables_disabled_groups(self) -> None:
+    def test_re_enables_auto_disabled_groups(self) -> None:
         inv = MagicMock(spec=Inverter)
+        inv.ledger.enable_for.return_value = 1
         inv.get_schedule.return_value = {
             "groups": [
                 {**self._make_group("ForceCharge", 2, 6), "enable": 0},
+                self._make_group("ForceDischarge", 17, 20),
             ]
         }
 
