@@ -492,6 +492,10 @@
     "scheduler_handback_unsupported": {
       "title": "Questo inverter non può rilasciare il controllo del Pianificatore di modalità",
       "description": "La restituzione del pianificatore è attiva, ma **{inverter}** non espone `{endpoint}`: l'unica chiamata API in grado di spegnere l'interruttore principale del Pianificatore di modalità. Home Assistant non può quindi restituire questo inverter alle sue impostazioni, e con questo firmware non potrà mai.\n\nNient'altro è coinvolto: il Pianificatore di modalità funziona, e la carica e la scarica intelligenti restano invariate.\n\nDisattiva **Restituzione del pianificatore** nelle opzioni dell'integrazione per rimuovere questo avviso. Se un aggiornamento del firmware aggiungerà l'endpoint, l'avviso sparirà da sé."
+    },
+    "unowned_schedule_groups": {
+      "title": "Gruppi di pianificazione non creati da questa integrazione",
+      "description": "La pianificazione dell'inverter contiene questi gruppi, che questa versione di FoxESS Control non risulta aver creato:\n\n{groups}\n\nSe li ha creati nell'app FoxESS, vengono mantenuti così come sono e può ignorare questo avviso.\n\nIn caso contrario, potrebbero provenire da una versione precedente. Si ripetono ogni giorno finché non vengono rimossi: li elimini nell'app FoxESS o usi l'azione `clear_overrides`."
     }
   },
   "selector": {

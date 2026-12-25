@@ -123,6 +123,7 @@ from ._helpers import (
 from ._min_soc_capture import (
     async_setup_min_soc_capture as async_setup_min_soc_capture,
 )
+from ._schedule_ownership import async_setup_ownership, ownership_store
 from ._schedule_reconcile import (
     reconcile_schedule as reconcile_schedule,
 )
@@ -389,14 +390,15 @@ def _has_matching_schedule_group(
 ) -> bool:
     """Check if the inverter has a matching schedule group still active.
 
-    Matches on work mode only — the schedule end time may differ from the
-    session window end because C-027 sets a safe horizon (SoC/rate/safety).
+    Matches on work mode, among the groups we wrote — the schedule end time
+    may differ from the session window end because C-027 sets a safe horizon.
     """
     schedule = inverter.get_schedule()
+    owns = inverter.ledger.owns
     for group in schedule.get("groups", []):
         if _is_placeholder(group):
             continue
-        if group.get("workMode") == work_mode.value:
+        if group.get("workMode") == work_mode.value and owns(group):
             return True
     return False
 
@@ -1455,6 +1457,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             await hass.async_add_executor_job(lambda: inverter.max_power_w)
         except Exception as err:
             raise ConfigEntryNotReady(f"FoxESS Cloud unreachable: {err}") from err
+        if not entity_mode:
+            # Before the first schedule read, which the ledger learns from.
+            try:
+                await async_setup_ownership(hass, inverter, dd.store)
+            except Exception as err:
+                raise ConfigEntryNotReady(f"FoxESS Cloud unreachable: {err}") from err
     elif not entity_mode:
         raise ServiceValidationError(
             "No API key configured and entity mode is not active",
@@ -1855,6 +1863,8 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Clean up persistent storage when the integration is removed entirely."""
     store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
     await store.async_remove()
+    if serial := entry.data.get(CONF_DEVICE_SERIAL):
+        await ownership_store(hass, serial).async_remove()
 
 
 from ._services import _register_services as _register_services  # noqa: E402

@@ -1,0 +1,30 @@
+{
+  "files": [
+    {
+      "path": "docs/knowledge/02-constraints.md",
+      "description": "Full text of the C-NNN constraints cited in CLAUDE.md"
+    },
+    {
+      "path": "docs/control/smart-discharge-contract.md",
+      "description": "Specification of the discharge algorithm",
+      "scope": [
+        "smart_battery/**"
+      ]
+    },
+    {
+      "path": "docs/control/smart-charge-contract.md",
+      "description": "Specification of the charge algorithm",
+      "scope": [
+        "smart_battery/**"
+      ]
+    },
+    {
+      "path": "docs/api/foxess-cloud-api.md",
+      "description": "FoxESS Cloud API contract, including its undocumented behaviour",
+      "scope": [
+        "custom_components/foxess_control/**",
+        "simulator/**"
+      ]
+    }
+  ]
+}

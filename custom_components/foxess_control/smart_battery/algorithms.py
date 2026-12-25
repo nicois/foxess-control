@@ -501,7 +501,9 @@ def calculate_discharge_power(
 
     consumption = max(0.0, net_consumption_kw)
     peak = max(consumption, consumption_peak_kw or 0.0)
-    safety_floor_w = int(peak * DISCHARGE_SAFETY_FACTOR * 1000)
+    # Capped, never dropped, when it exceeds what the inverter can deliver: full
+    # power is then the least import possible (issue #48).
+    safety_floor_w = min(int(peak * DISCHARGE_SAFETY_FACTOR * 1000), max_power_w)
 
     # When a feed-in energy limit constrains the session, cap the target
     # energy so the export budget is spread across the full window.
@@ -524,9 +526,7 @@ def calculate_discharge_power(
             )
             energy_kwh = max_drain_kwh
             if energy_kwh <= 0:
-                if 0 < safety_floor_w <= max_power_w:
-                    return max(MIN_DISCHARGE_POWER_W, safety_floor_w)
-                return MIN_DISCHARGE_POWER_W
+                return max(MIN_DISCHARGE_POWER_W, safety_floor_w)
 
     effective_hours = remaining_hours * (1 - headroom)
     if effective_hours <= 0:
@@ -539,10 +539,8 @@ def calculate_discharge_power(
 
     # P1: Floor at peak consumption × safety factor to prevent grid import.
     # Uses the highest observed consumption (not just current) so that
-    # inter-poll spikes don't cause import.  Skip when peak consumption
-    # exceeds inverter capacity (grid import is unavoidable).
-    if 0 < safety_floor_w <= max_power_w:
-        power_w = max(power_w, safety_floor_w)
+    # inter-poll spikes don't cause import.
+    power_w = max(power_w, safety_floor_w)
 
     return max(MIN_DISCHARGE_POWER_W, min(int(power_w), max_power_w))
 
