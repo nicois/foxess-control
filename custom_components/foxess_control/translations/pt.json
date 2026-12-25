@@ -492,6 +492,10 @@
     "scheduler_handback_unsupported": {
       "title": "Este inversor não consegue libertar o controlo do Agendador de modos",
       "description": "A devolução do agendador está ativa, mas **{inverter}** não disponibiliza `{endpoint}` — a única chamada de API capaz de desligar o interruptor principal do Agendador de modos. Por isso o Home Assistant não consegue devolver este inversor às suas próprias definições, e nunca conseguirá com este firmware.\n\nNada mais é afetado: o Agendador de modos funciona, e o carregamento e descarregamento inteligentes mantêm-se.\n\nDesative **Devolução do agendador** nas opções da integração para dispensar este aviso. Se uma atualização de firmware adicionar o endpoint mais tarde, o aviso desaparece sozinho."
+    },
+    "unowned_schedule_groups": {
+      "title": "Grupos de agendamento não criados por esta integração",
+      "description": "O agendamento do inversor contém estes grupos, que esta versão do FoxESS Control não tem registo de ter criado:\n\n{groups}\n\nSe os criou na aplicação FoxESS, são mantidos tal como estão e pode ignorar este aviso.\n\nCaso contrário, podem ter ficado de uma versão anterior. Repetem-se todos os dias até serem removidos: elimine-os na aplicação FoxESS ou use a ação `clear_overrides`."
     }
   },
   "selector": {

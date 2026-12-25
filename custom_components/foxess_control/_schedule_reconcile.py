@@ -6,7 +6,9 @@ Feedin) left enabled in the inverter — by a teardown that did not
 complete (HA restart mid-session, a write the inverter did not apply, or
 a safety-check abort) — re-fires every day until removed.  On startup,
 after session recovery, remove any such group that no recovered session
-covers.  Cloud backend only; startup only.  See
+covers, provided this integration wrote it (D-070): others are the
+user's, or left by a version that kept no record, and are only reported.
+Cloud backend only; startup only.  See
 docs/superpowers/specs/2026-06-18-startup-schedule-reconcile-design.md.
 """
 
@@ -70,6 +72,7 @@ async def reconcile_schedule(hass: HomeAssistant, inverter: Inverter | None) -> 
     from homeassistant.util import dt as dt_util
 
     from ._helpers import _cfg, _dd
+    from ._schedule_ownership import report_unowned_groups
     from .foxess_adapter import (
         _MANAGED_WORK_MODES,
         _is_placeholder,
@@ -117,7 +120,19 @@ async def reconcile_schedule(hass: HomeAssistant, inverter: Inverter | None) -> 
             covered.add(WorkMode.FORCE_DISCHARGE.value)
             covered.add(WorkMode.FEEDIN.value)
 
-        orphans = find_orphan_modes(groups, covered)
+        owned = [g for g in groups if inverter.ledger.owns(g)]
+        report_unowned_groups(
+            hass,
+            [
+                g
+                for g in groups
+                if g.get("enable") == 1
+                and g.get("workMode") in _MANAGED_OVERRIDE_MODES
+                and g not in owned
+            ],
+        )
+
+        orphans = find_orphan_modes(owned, covered)
         if not orphans:
             dd.last_schedule_reconcile = {
                 "action": "none",
@@ -196,9 +211,7 @@ async def reconcile_schedule(hass: HomeAssistant, inverter: Inverter | None) -> 
                     "a recurring managed schedule group was left in the inverter "
                     "with no active session — likely a teardown that did not "
                     "complete (HA restart mid-session, or a write the inverter did "
-                    "not apply); it has been removed — if you created this group "
-                    "manually in the FoxESS app, recreate it after disabling smart "
-                    "sessions, or it will be removed on each restart"
+                    "not apply); it has been removed"
                 ),
                 context={"removed": removed},
             )
