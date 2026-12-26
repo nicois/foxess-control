@@ -157,6 +157,9 @@ class FoxESSDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._work_mode_unsub: Callable[[], None] | None = async_track_time_change(
             hass, self._on_work_mode_minute, second=0
         )
+        register_write = getattr(inverter, "set_on_schedule_written", None)
+        if callable(register_write):
+            register_write(self._handle_schedule_written)
         # Periodic SoC extrapolation between REST polls
         self._soc_interp_cancel: Callable[[], None] | None = None
 
@@ -731,29 +734,50 @@ class FoxESSDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
 
     @callback
-    def _on_work_mode_minute(self, now: datetime.datetime) -> None:
-        """Apply the cached schedule to ``_work_mode`` at each minute.
-
-        Does not call the scheduler API. The REST poll remains the only
-        refresh of the group list; this only notices that the clock has
-        entered a different group. WebSocket frames do not carry work mode.
-        """
+    def _apply_cached_work_mode(self, now: datetime.datetime | None = None) -> None:
+        """Set ``_work_mode`` from the inverter's cached schedule. No API call."""
         if self.data is None:
             return
-        mode = self.inverter.work_mode_at(now)
+        when = now if now is not None else dt_util.now()
+        mode = self.inverter.work_mode_at(when)
         value = mode.value if mode is not None else None
         if self.data.get("_work_mode") == value:
             return
-        # A known mode change is about to step the power. The WS >10x
-        # filter already accepts a sustained step; when the relax helper
-        # is present it also lets the first frame through.
-        relax = globals().get("relax_ws_plausibility")
-        if callable(relax):
-            relax(self.hass)
         merged = dict(self.data)
         merged["_work_mode"] = value
         self.data = merged
         self.async_update_listeners()
+
+    def _handle_schedule_written(self) -> None:
+        """Publish the just-written schedule's mode onto coordinator data.
+
+        Schedule writes run in the executor, so hop back to the event loop
+        before touching coordinator listeners.
+        """
+        try:
+            running_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            running_loop = None
+        hass_loop = getattr(self.hass, "loop", None)
+        if (
+            running_loop is None
+            and isinstance(hass_loop, asyncio.AbstractEventLoop)
+            and hass_loop.is_running()
+        ):
+            hass_loop.call_soon_threadsafe(self._apply_cached_work_mode)
+            return
+        self._apply_cached_work_mode()
+
+    @callback
+    def _on_work_mode_minute(self, now: datetime.datetime) -> None:
+        """Apply the cached schedule to ``_work_mode`` at each minute.
+
+        Does not call the scheduler API. The cache is filled by the REST
+        poll and by successful schedule writes; this only notices that the
+        clock has entered a different group. WebSocket frames do not carry
+        work mode.
+        """
+        self._apply_cached_work_mode(now)
 
     async def async_shutdown(self) -> None:
         """Stop the minute work-mode listener, then the coordinator."""
@@ -761,6 +785,9 @@ class FoxESSDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if unsub is not None:
             unsub()
             self._work_mode_unsub = None
+        register_write = getattr(self.inverter, "set_on_schedule_written", None)
+        if callable(register_write):
+            register_write(None)
         await super().async_shutdown()
 
     def inject_realtime_data(self, ws_data: dict[str, Any]) -> None:
