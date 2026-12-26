@@ -15,6 +15,8 @@ from .client import FoxESSApiError
 from .schedule_ledger import ScheduleLedger
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from .client import FoxESSClient
 
 __all__ = ["Inverter", "MinSocSettings", "ScheduleGroup", "WorkMode"]
@@ -160,6 +162,7 @@ class Inverter:
         self._max_power_w: int | None = None
         self._device_type: str | None = None
         self._schedule_cache: dict[str, Any] | None = None
+        self._on_schedule_written: Callable[[], None] | None = None
         self._scheduler_properties: dict[str, Any] | None = None
         self._scheduler_properties_probed = False
         self._scheduler_max_group_count: int | None = None
@@ -515,11 +518,15 @@ class Inverter:
         """Drop the schedule used for minute-boundary mode updates."""
         self._schedule_cache = None
 
-    def work_mode_at(self, now: datetime.datetime | None = None) -> WorkMode | None:
-        """Mode at *now* from the last fetched schedule. No API call.
+    def set_on_schedule_written(self, callback: Callable[[], None] | None) -> None:
+        """Notify *callback* after a successful schedule write updates the cache."""
+        self._on_schedule_written = callback
 
-        Returns ``None`` when no schedule has been fetched yet, so a
-        minute tick before the first poll does not invent a mode.
+    def work_mode_at(self, now: datetime.datetime | None = None) -> WorkMode | None:
+        """Mode at *now* from the last fetched or written schedule. No API call.
+
+        Returns ``None`` when no schedule has been fetched or written yet, so
+        a minute tick before the first poll does not invent a mode.
         """
         if self._schedule_cache is None:
             return None
@@ -972,6 +979,17 @@ class Inverter:
             endpoint=_SCHEDULE_ENDPOINTS[version],
             call_site=call_site,
         )
+        # Keep the minute-boundary cache in step with what we just wrote.
+        # A later read is not required: cancelling a session must not leave
+        # the previous ForceCharge groups in the cache, and a session start
+        # must be visible before the next REST poll (issue #22).
+        self._schedule_cache = {
+            "enable": 1,
+            "groups": [dict(g) for g in sent],
+        }
+        callback = self._on_schedule_written
+        if callback is not None:
+            callback()
 
     def _schedule_version_to_try(self) -> str:
         """The version for the next write: pinned, learned, or v0."""
@@ -1131,7 +1149,8 @@ class Inverter:
         window contains *now*. Returns ``None`` when no enabled group
         covers that minute (the inverter is then in self-use). The
         fetched groups are cached so a later :meth:`work_mode_at` can
-        follow the clock without another API call.
+        follow the clock without another API call. Successful writes
+        refresh the same cache.
         """
         schedule = self.get_schedule()
         groups = schedule.get("groups") or []

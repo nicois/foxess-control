@@ -186,6 +186,72 @@ class TestWorkMode:
             coord._on_work_mode_minute(datetime.datetime(2026, 11, 30, 12, 1, 0))
             listeners.assert_not_called()
 
+    def test_minute_refresh_does_not_look_up_ws_relax_helper(self) -> None:
+        """This PR stands alone: no globals() hook into the closed #58 helper."""
+        import inspect
+
+        from custom_components.foxess_control import coordinator as coord_mod
+
+        source = inspect.getsource(coord_mod.FoxESSDataCoordinator._on_work_mode_minute)
+        assert "relax_ws_plausibility" not in source
+        assert "globals()" not in source
+
+    def test_minute_refresh_after_cancel_does_not_restore_force_charge(
+        self, foxess_sim: Any
+    ) -> None:
+        """Early cancel rewrites the schedule; the next minute must follow it.
+
+        The cancel hook clears ``_work_mode``. If the cache still holds the
+        previous ForceCharge groups, the minute tick puts ForceCharge back
+        until the next REST poll.
+        """
+        import datetime
+
+        from custom_components.foxess_control.foxess.client import FoxESSClient
+        from tests.conftest import SimulatorHandle
+
+        assert isinstance(foxess_sim, SimulatorHandle)
+        FoxESSClient.MIN_REQUEST_INTERVAL = 0.0
+        client = FoxESSClient("test-api-key", base_url=foxess_sim.url)
+        inv = Inverter(client, "SIM0001")
+        inv.force_charge(target_soc=80)
+        assert inv.get_current_mode() == WorkMode.FORCE_CHARGE
+
+        coord = _make_coordinator(inverter=inv)
+        coord.data = {"_work_mode": "ForceCharge", "SoC": 48.0, "_data_source": "ws"}
+
+        inv.self_use()
+        coord.data["_work_mode"] = None
+
+        with patch.object(coord, "async_update_listeners"):
+            coord._on_work_mode_minute(datetime.datetime.now())
+
+        assert coord.data["_work_mode"] != "ForceCharge"
+        assert coord.data["_work_mode"] == "SelfUse"
+
+    def test_schedule_write_shows_new_mode_immediately(self, foxess_sim: Any) -> None:
+        """Starting a session must update the sensor from the written cache.
+
+        Issue #22: work mode stayed stale until the next REST poll.
+        """
+        from custom_components.foxess_control.foxess.client import FoxESSClient
+        from tests.conftest import SimulatorHandle
+
+        assert isinstance(foxess_sim, SimulatorHandle)
+        FoxESSClient.MIN_REQUEST_INTERVAL = 0.0
+        client = FoxESSClient("test-api-key", base_url=foxess_sim.url)
+        inv = Inverter(client, "SIM0001")
+        inv.self_use()
+        inv.get_current_mode()
+
+        coord = _make_coordinator(inverter=inv)
+        coord.data = {"_work_mode": "SelfUse", "SoC": 48.0, "_data_source": "ws"}
+
+        with patch.object(coord, "async_update_listeners") as listeners:
+            inv.force_charge(target_soc=80)
+            assert coord.data["_work_mode"] == "ForceCharge"
+            listeners.assert_called()
+
 
 class TestInjectRealtimeData:
     """Tests for inject_realtime_data and feed-in energy integration."""
