@@ -182,6 +182,29 @@ class TestSafeScreenshotRetries:
         assert page._screenshot_idx == 2
         assert page.wait_for_load_state.called
 
+    def test_retries_on_missing_context_id(self, tmp_path: Path) -> None:
+        """Chromium's own wording for a context lost mid-screenshot.
+
+        Seen when the page navigated between Playwright's stability check
+        and its scroll (CI run 51710170371, ``test_gallery_overview_idle``).
+        """
+        helper = _get_helper()
+        page = _make_page(
+            [
+                PlaywrightError(
+                    "Locator.screenshot: Protocol error "
+                    "(DOM.scrollIntoViewIfNeeded): Cannot find context with "
+                    "specified id"
+                ),
+                None,
+            ]
+        )
+
+        helper(page, "foxess-overview-card", tmp_path / "overview.png")
+
+        assert page._screenshot_idx == 2
+        assert page.locator.call_count == 2
+
     def test_retries_on_target_closed(self, tmp_path: Path) -> None:
         """Target-closed = tab-level navigation swap.  Must retry.
 
