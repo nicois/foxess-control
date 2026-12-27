@@ -40,8 +40,13 @@ class _FakeHA:
             return _Response([{"domain": "foxess_control", "entry_id": "e1"}])
         if self.submitted:
             self.reads_since_submit += 1
+        # The battery level moves on its own; idle operations change only
+        # when a reload re-adds the entity.
+        if url.endswith("sensor.foxess_battery_soc"):
+            moved = self.submitted
+            return _Response({"state": "79", "last_changed": str(moved)})
         return _Response(
-            {"state": "80", "last_changed": "new" if self.reloaded else "old"}
+            {"state": "idle", "last_changed": "new" if self.reloaded else "old"}
         )
 
     @property
