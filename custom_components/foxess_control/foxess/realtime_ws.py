@@ -16,6 +16,8 @@ from urllib.parse import quote
 
 import aiohttp
 
+from .web_session import url_secrets_scrubbed
+
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
@@ -394,11 +396,12 @@ class FoxESSRealtimeWS:
             f"{self.WS_URL}?plantId={self._plant_id}"
             f"&token={encoded_token}&platform=web&lang=en"
         )
-        self._ws = await self._http_session.ws_connect(
-            url,
-            heartbeat=20.0,
-            timeout=aiohttp.ClientWSTimeout(ws_close=30.0),
-        )
+        with url_secrets_scrubbed():
+            self._ws = await self._http_session.ws_connect(
+                url,
+                heartbeat=20.0,
+                timeout=aiohttp.ClientWSTimeout(ws_close=30.0),
+            )
         await self._ws.send_str("getdata")
         self._last_accepted = None
         self._pending = None

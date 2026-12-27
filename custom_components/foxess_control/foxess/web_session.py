@@ -7,6 +7,7 @@ This session provides the token needed for the WebSocket real-time stream.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import logging
 import re
@@ -20,6 +21,7 @@ from ..smart_battery.logging import record_operational_error
 
 if TYPE_CHECKING:
     from collections import deque
+    from collections.abc import Iterator
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -51,6 +53,26 @@ def ensure_password_hash(password_or_hash: str) -> str:
 
 class FoxESSWebAuthError(Exception):
     """Web portal authentication failed."""
+
+
+@contextlib.contextmanager
+def url_secrets_scrubbed() -> Iterator[None]:
+    """Remove the query string from an HTTP error raised inside the block.
+
+    The WebSocket URL carries the login token and plant ID, and callers log
+    these errors with their traceback.
+    """
+    try:
+        yield
+    except aiohttp.ClientResponseError as exc:
+        info = exc.request_info
+        exc.request_info = aiohttp.RequestInfo(
+            info.url.with_query(None),
+            info.method,
+            info.headers,
+            info.real_url.with_query(None),
+        )
+        raise
 
 
 class FoxESSWebSession:
@@ -192,9 +214,11 @@ class FoxESSWebSession:
                 f"?plantId={plant_id}&token={quote(token, safe='')}"
                 f"&platform=web&lang=en"
             )
-            async with session.ws_connect(
-                url, timeout=aiohttp.ClientWSTimeout(ws_close=5.0)
-            ) as ws:
+            with url_secrets_scrubbed():
+                connection = await session.ws_connect(
+                    url, timeout=aiohttp.ClientWSTimeout(ws_close=5.0)
+                )
+            async with connection as ws:
                 await ws.send_str("getdata")
                 for _ in range(3):
                     msg = await asyncio.wait_for(ws.receive(), timeout=5)

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import datetime
 import logging
+import re
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -157,6 +158,19 @@ def diagnostic_context(exc: BaseException) -> dict[str, Any]:
     return dict(ctx) if isinstance(ctx, dict) else {}
 
 
+_URL_QUERY = re.compile(r"""((?:https?|wss?)://[^\s'"?]*)\?[^\s'"]*""")
+
+
+def redact_url_queries(text: str) -> str:
+    """Replace the query string of every URL in *text*.
+
+    HTTP client errors quote the whole request URL, and a query string can
+    carry a login token or an account identifier.  Logs and diagnostics
+    downloads get attached to public issues.
+    """
+    return _URL_QUERY.sub(r"\1?<redacted>", text)
+
+
 def record_operational_error(
     logger: logging.Logger,
     buffer: deque[dict[str, Any]] | None,
@@ -196,7 +210,8 @@ def record_operational_error(
     the buffer, never the log: every occurrence is still logged.
     """
     exc_type = type(exc).__name__
-    message = f"[{category}] {attempted}: {exc_type}: {exc}"
+    exc_str = redact_url_queries(str(exc))
+    message = f"[{category}] {attempted}: {exc_type}: {exc_str}"
     if hint:
         message += f" — {hint}"
     logger.log(_SEVERITY_LEVELS.get(severity, logging.WARNING), "%s", message)
@@ -218,7 +233,7 @@ def record_operational_error(
         "category": category,
         "attempted": attempted,
         "exc_type": exc_type,
-        "exc_str": str(exc),
+        "exc_str": exc_str,
         "hint": hint,
         "context": dict(context) if context else {},
         "severity": severity,
