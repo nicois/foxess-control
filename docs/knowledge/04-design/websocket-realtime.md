@@ -543,13 +543,17 @@ swaps to the new socket on its **first accepted frame**: `timeDiff <= 30`
 (C-005) and it passes the plausibility filter (D-041). A cached/stale frame
 or a dropped one does not trigger the swap. The old socket is then closed.
 A successful handover never calls `on_disconnect`, never changes
-`_connected`, drops no frame and logs at INFO (`proactive handover started
+`_connected`, drops no frame and logs at DEBUG (`proactive handover started
 (connection age N s)`, `handover complete (new socket accepted frame after N
-s)`). Only one handover runs at a time. If the new socket gets no accepted
+s)`): it happens about every 4.5 minutes, so INFO would add ~640 lines a day.
+Only one handover runs at a time. If the new socket gets no accepted
 frame within `HANDOVER_TIMEOUT` (15 s), or fails to connect, it is closed,
 the old socket is kept (`handover failed: no accepted frame in 15 s, keeping
 old socket`) and the attempt is retried after `HANDOVER_RETRY_BACKOFF`
-(10 s) while the live socket is still healthy. While a handover is in
+(10 s) while the live socket is still healthy. The delay doubles with every
+further failure in a row, up to `HANDOVER_RETRY_BACKOFF_MAX` (300 s), and is
+reset by a successful handover, so a new socket that keeps failing does not
+retry every ~25 s indefinitely. While a handover is in
 flight a timeout, close, error or stale-only stream on the *old* socket is
 not treated as a dead connection (newest client wins: the old socket goes
 quiet at once); if the handover itself fails the existing 30 s stale ->
@@ -557,8 +561,9 @@ quiet at once); if the handover itself fails the existing 30 s stale ->
 `async_disconnect` cancel the timer and close a half-open second socket. The
 `GridDirectionTracker`, `_last_accepted`, `_pending` (D-041 corroboration)
 and `_last_useful_data` belong to the `FoxESSRealtimeWS`, not to a socket, so
-they carry across the swap; the 120 s `DROPPED_FRAMES_RECONNECT_AFTER` rule
-is untouched.
+they carry across the swap. The 120 s `DROPPED_FRAMES_RECONNECT_AFTER` rule
+checks `_superseded` first like the other reconnect paths, so it waits for a
+handover in progress and does nothing if the socket was replaced.
 **Context**: Measured live 2026-10-29 and 2026-11-09: the cloud stops pushing
 live frames ~298-300 s after every connect while the socket stays open and
 keeps answering heartbeats. The 30 s silence check (C-005) then fires, the

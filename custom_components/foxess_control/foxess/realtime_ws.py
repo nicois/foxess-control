@@ -370,7 +370,10 @@ class FoxESSRealtimeWS:
     # not called.  0 disables.
     PROACTIVE_RECONNECT_AFTER = 270.0
     HANDOVER_TIMEOUT = 15.0  # new socket must deliver a frame within this
-    HANDOVER_RETRY_BACKOFF = 10.0  # between failed handover attempts
+    HANDOVER_RETRY_BACKOFF = 10.0  # first delay after a failed handover
+    # The delay doubles with every further failure in a row, up to this, and
+    # is reset by a successful handover.
+    HANDOVER_RETRY_BACKOFF_MAX = 300.0
 
     def __init__(
         self,
@@ -675,7 +678,14 @@ class FoxESSRealtimeWS:
                     "if the stream stops",
                     failures,
                 )
-            await asyncio.sleep(self.HANDOVER_RETRY_BACKOFF)
+            await asyncio.sleep(self._handover_retry_delay(failures))
+
+    def _handover_retry_delay(self, failures: int) -> float:
+        """Delay before the next handover attempt after *failures* in a row."""
+        return min(
+            self.HANDOVER_RETRY_BACKOFF * 2 ** max(failures - 1, 0),
+            self.HANDOVER_RETRY_BACKOFF_MAX,
+        )
 
     async def _handover_once(self) -> bool:
         """Open a second socket and swap to it on its first accepted frame.
@@ -689,7 +699,7 @@ class FoxESSRealtimeWS:
         new_ws: aiohttp.ClientWebSocketResponse | None = None
         old_ws: aiohttp.ClientWebSocketResponse | None = None
         try:
-            _LOGGER.info(
+            _LOGGER.debug(
                 "FoxESS WebSocket: proactive handover started (connection age %.0f s)",
                 loop.time() - self._connected_at,
             )
@@ -708,7 +718,7 @@ class FoxESSRealtimeWS:
             self._pending_ws = None
             self._connected_at = opened_at
             new_ws = None
-            _LOGGER.info(
+            _LOGGER.debug(
                 "FoxESS WebSocket: handover complete "
                 "(new socket accepted frame after %.1f s)",
                 loop.time() - opened_at,
@@ -919,6 +929,8 @@ class FoxESSRealtimeWS:
                 # stale warning and no reconnect.
                 now = asyncio.get_event_loop().time()
                 if now - self._last_useful_data > self.DROPPED_FRAMES_RECONNECT_AFTER:
+                    if await self._superseded(ws):  # type: ignore[arg-type]
+                        continue
                     _LOGGER.warning(
                         "FoxESS WebSocket: no frame accepted in %.0fs "
                         "(only dropped frames), reconnecting",

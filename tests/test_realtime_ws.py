@@ -2231,7 +2231,7 @@ class TestOverlapReconnect:
     async def test_successful_swap_is_seamless(
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
-        caplog.set_level("INFO", logger="custom_components.foxess_control.foxess")
+        caplog.set_level("DEBUG", logger="custom_components.foxess_control.foxess")
         old, new = _QueueSocket("old"), _QueueSocket("new")
         h = _OverlapHarness(proactive=0.2, sockets=[new])
         await h.start(old)
@@ -2257,8 +2257,10 @@ class TestOverlapReconnect:
         assert new.sent == ["getdata"]
         msgs = [(r.levelname, r.getMessage()) for r in caplog.records]
         assert not [m for m in msgs if m[0] == "WARNING"]
-        assert any("handover started" in m[1] for m in msgs)
-        assert any("handover complete" in m[1] for m in msgs)
+        # Routine handovers happen every ~4.5 min: debug, not info.
+        for text in ("handover started", "handover complete"):
+            levels = {m[0] for m in msgs if text in m[1]}
+            assert levels == {"DEBUG"}, f"{text!r} logged at {levels}"
 
     async def test_old_socket_going_quiet_does_not_trigger_reconnect(self) -> None:
         """Newest client wins: the old socket may fall silent at once."""
@@ -2578,6 +2580,111 @@ class TestOverlapReconnect:
             task.cancel()
             await h.stop()
         assert [d["loadsPower"] for d in h.delivered] == [3.0]
+
+    async def test_routine_handover_logs_nothing_at_info(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """At the default INFO level a good handover is silent."""
+        caplog.set_level("INFO", logger="custom_components.foxess_control.foxess")
+        old, new = _QueueSocket("old"), _QueueSocket("new")
+        h = _OverlapHarness(proactive=0.2, sockets=[new])
+        await h.start(old)
+        try:
+            await _until(lambda: len(h.open_times) >= 2)
+            new.feed(_text_frame(soc=62))
+            await _until(lambda: h.live is new)
+        finally:
+            await h.stop()
+        assert not [r for r in caplog.records if "handover" in r.getMessage()]
+
+    async def test_retry_delay_doubles_and_is_capped(self) -> None:
+        ws = FoxESSRealtimeWS("plant1", AsyncMock(), AsyncMock(), MagicMock())
+        delays = [ws._handover_retry_delay(n) for n in range(1, 9)]
+        assert delays == [10.0, 20.0, 40.0, 80.0, 160.0, 300.0, 300.0, 300.0]
+
+    async def test_repeated_handover_failures_back_off(self) -> None:
+        """A new socket that keeps failing is retried less and less often."""
+        old = _QueueSocket("old")
+        refused = [ConnectionRefusedError("no") for _ in range(4)]
+        h = _OverlapHarness(proactive=0.1, backoff=0.1, stale=10.0, sockets=refused)
+        h.ws.HANDOVER_RETRY_BACKOFF_MAX = 0.3
+        await h.start(old)
+        try:
+            await _until(lambda: len(h.open_times) >= 5)
+            assert h.live is old and not old.closed
+        finally:
+            await h.stop()
+        gaps = [b - a for a, b in itertools.pairwise(h.open_times[1:5])]
+        # delays 0.1, 0.2, 0.3 (capped): each gap at least the previous one
+        assert gaps[1] >= gaps[0] + 0.05, gaps
+        assert gaps[2] >= gaps[1] + 0.05, gaps
+        assert h.disconnects_before_stop == 0
+
+    async def test_successful_handover_resets_the_backoff(self) -> None:
+        old, new = _QueueSocket("old"), _QueueSocket("new")
+        h = _OverlapHarness(
+            proactive=0.15,
+            backoff=0.1,
+            sockets=[
+                ConnectionRefusedError("no"),
+                ConnectionRefusedError("no"),
+                new,
+                ConnectionRefusedError("no"),
+            ],
+        )
+        await h.start(old)
+        try:
+            await _until(lambda: len(h.open_times) >= 4)  # 2 failures, 1 success
+            new.feed(_text_frame(soc=62))
+            await _until(lambda: h.live is new)
+            await _until(lambda: len(h.open_times) >= 6)  # next cycle: fail, retry
+        finally:
+            await h.stop()
+        # first retry after the swap uses the base delay again, not 0.3 s
+        gap = h.open_times[5] - h.open_times[4]
+        assert 0.09 <= gap < 0.2, gap
+
+    async def test_dropped_frames_reconnect_waits_for_handover_in_progress(
+        self,
+    ) -> None:
+        """The 120 s dropped-frames rule must not cut off a running handover."""
+        old, new = _QueueSocket("old"), _QueueSocket("new")
+        h = _OverlapHarness(
+            proactive=0.1, handover_timeout=3.0, stale=5.0, sockets=[new]
+        )
+        h.ws.DROPPED_FRAMES_RECONNECT_AFTER = 0.3
+        reconnect = AsyncMock()
+
+        async def _fake_reconnect() -> None:
+            h.ws._connected = False
+
+        reconnect.side_effect = _fake_reconnect
+        h.ws._try_reconnect = reconnect  # type: ignore[method-assign]
+        await h.start(old)
+
+        async def old_feeder() -> None:
+            old.feed(_load_frame(3000))
+            for n in itertools.count():
+                old.feed(_load_frame((200, 40000)[n % 2]))  # never corroborate
+                await asyncio.sleep(0.02)
+
+        async def new_socket_delivers_late() -> None:
+            await asyncio.sleep(0.6)  # well after the dropped-frames limit
+            new.feed(_load_frame(3000))
+
+        tasks = [
+            asyncio.ensure_future(old_feeder()),
+            asyncio.ensure_future(new_socket_delivers_late()),
+        ]
+        try:
+            await _until(lambda: h.live is new)
+            await asyncio.sleep(0.2)
+        finally:
+            for t in tasks:
+                t.cancel()
+            await h.stop()
+        assert reconnect.await_count == 0
+        assert h.disconnects_before_stop == 0
 
 
 class _CutoffCloud:
