@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **The login token and plant ID no longer appear in logs or diagnostics downloads (issue #8).** When the live-data WebSocket was refused, the error quoted the whole connection address, including your session token and plant ID. It was written to the Home Assistant log and to the diagnostics file. The address is now cut before the `?`, and `plant_id` is masked in diagnostics. If you have already shared a log or diagnostics file with this error in it, edit those values out.
+
 ## 1.0.23-beta.4
 
 ### Fixed

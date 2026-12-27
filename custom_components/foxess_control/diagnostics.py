@@ -26,6 +26,8 @@ REDACT_KEYS = {
     "sn",
     "batSn",
     "battery_compound_id",
+    "plant_id",
+    "plantId",
 }
 
 
