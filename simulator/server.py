@@ -144,6 +144,35 @@ def _check_fault(request: web.Request) -> web.Response | None:
     return None
 
 
+async def _page_request(request: web.Request) -> tuple[int, int]:
+    """Read ``currentPage`` / ``pageSize`` from a list POST body."""
+    try:
+        body = await request.json()
+    except (json.JSONDecodeError, ValueError):
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    try:
+        page = int(body.get("currentPage") or 1)
+    except (TypeError, ValueError):
+        page = 1
+    try:
+        size = int(body.get("pageSize") or 10)
+    except (TypeError, ValueError):
+        size = 10
+    return max(page, 1), max(size, 1)
+
+
+def _page_result(rows: list[dict[str, Any]], page: int, size: int) -> dict[str, Any]:
+    start = (page - 1) * size
+    return {
+        "data": rows[start : start + size],
+        "currentPage": page,
+        "pageSize": size,
+        "total": len(rows),
+    }
+
+
 async def handle_device_list(request: web.Request) -> web.Response:
     if sig_err := _check_signature(request):
         return sig_err
@@ -151,7 +180,8 @@ async def handle_device_list(request: web.Request) -> web.Response:
         return rl
     if fault := _check_fault(request):
         return fault
-    return _api_response({"data": [{"deviceSN": _model(request).device_sn}]})
+    page, size = await _page_request(request)
+    return _api_response(_page_result(_model(request).listed_devices(), page, size))
 
 
 async def handle_device_detail(request: web.Request) -> web.Response:
@@ -161,7 +191,11 @@ async def handle_device_detail(request: web.Request) -> web.Response:
         return rl
     if fault := _check_fault(request):
         return fault
-    return _api_response(_model(request).get_device_detail_response())
+    serial = request.query.get("sn")
+    detail = _model(request).get_device_detail_for(serial)
+    if detail is None:
+        return _api_response(None, errno=41930, msg="Device does not exist")
+    return _api_response(detail)
 
 
 async def handle_scheduler_properties(request: web.Request) -> web.Response:
@@ -402,7 +436,22 @@ async def handle_plant_list(request: web.Request) -> web.Response:
         return rl
     if fault := _check_fault(request):
         return fault
-    return _api_response({"data": [{"stationID": _model(request).plant_id}]})
+    page, size = await _page_request(request)
+    return _api_response(_page_result(_model(request).listed_plants(), page, size))
+
+
+async def handle_plant_detail(request: web.Request) -> web.Response:
+    if sig_err := _check_signature(request):
+        return sig_err
+    if rl := _check_rate_limit(request):
+        return rl
+    if fault := _check_fault(request):
+        return fault
+    station_id = request.query.get("id", "")
+    detail = _model(request).get_plant_detail(station_id)
+    if detail is None:
+        return _api_response(None, errno=41930, msg="Plant does not exist")
+    return _api_response(detail)
 
 
 async def handle_battery_soc_get(request: web.Request) -> web.Response:
@@ -675,6 +724,7 @@ def create_app() -> web.Application:
     app.router.add_get("/op/v0/device/battery/soc/get", handle_battery_soc_get)
     app.router.add_post("/op/v0/device/battery/soc/set", handle_battery_soc_set)
     app.router.add_post("/op/v0/plant/list", handle_plant_list)
+    app.router.add_get("/op/v0/plant/detail", handle_plant_detail)
 
     # Web portal auth
     app.router.add_post("/basic/v0/user/login", handle_login)
