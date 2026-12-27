@@ -19,6 +19,10 @@ _log = logging.getLogger("e2e.timing")
 FATAL_FOR_ACTIVE = frozenset({"error"})
 
 
+# Re-added by every reload, so its ``last_changed`` marks one.
+_READY_ENTITY = "sensor.foxess_battery_soc"
+
+
 class HAClient:
     """Synchronous client for the HA REST API."""
 
@@ -71,8 +75,13 @@ class HAClient:
         """Update integration options via the HA options flow and reload.
 
         Opens the options flow for the foxess_control config entry,
-        merges *overrides* into the schema defaults, submits, and
-        reloads the entry so the new values take effect.
+        merges *overrides* into the schema defaults (the current values),
+        submits, and waits for the entry to have reloaded.
+
+        A changed option is reloaded by the integration's own update
+        listener, later than the flow's reply.  Asking for a second reload
+        could finish first and leave the listener's to land under the
+        caller, so one is requested only when nothing changed.
         """
         entries = self._session.get(
             f"{self.base_url}/api/config/config_entries/entry", timeout=10
@@ -91,7 +100,9 @@ class HAClient:
         submit_data: dict[str, Any] = {}
         for field in flow.get("data_schema", []):
             submit_data[field["name"]] = field.get("default")
+        changed = any(submit_data.get(k) != v for k, v in overrides.items())
         submit_data.update(overrides)
+        before = self._last_changed(_READY_ENTITY) if changed else None
 
         r = self._session.post(
             f"{self.base_url}/api/config/config_entries/options/flow/{flow_id}",
@@ -101,6 +112,10 @@ class HAClient:
         if not r.ok:
             raise RuntimeError(f"Options flow failed: {r.status_code} {r.text[:500]}")
 
+        if changed:
+            self._wait_for_reload(before)
+            return
+
         r = self._session.post(
             f"{self.base_url}/api/config/config_entries/entry/{entry_id}/reload",
             timeout=10,
@@ -108,6 +123,25 @@ class HAClient:
         if not r.ok:
             raise RuntimeError(f"Reload failed: {r.status_code} {r.text[:500]}")
         self._wait_for_integration_ready()
+
+    def _last_changed(self, entity_id: str) -> str:
+        r = self._session.get(f"{self.base_url}/api/states/{entity_id}", timeout=10)
+        r.raise_for_status()
+        return str(r.json()["last_changed"])
+
+    def _wait_for_reload(self, before: str | None, timeout_s: float = 60) -> None:
+        """Wait until the entry's entities have been removed and re-added."""
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            r = self._session.get(
+                f"{self.base_url}/api/states/{_READY_ENTITY}", timeout=10
+            )
+            if r.ok:
+                state = r.json()
+                if state["state"] != "unavailable" and state["last_changed"] != before:
+                    return
+            time.sleep(0.5)  # polling interval; HA offers no reload event over REST
+        raise RuntimeError(f"Integration did not reload within {timeout_s:.0f}s")
 
     def reconfigure(
         self, menu_choice: str, user_input: dict[str, Any]
@@ -493,7 +527,7 @@ class HAClient:
         deadline = time.monotonic() + timeout_s
         while time.monotonic() < deadline:
             try:
-                state = self.get_state("sensor.foxess_battery_soc")
+                state = self.get_state(_READY_ENTITY)
                 if state != "unavailable":
                     return
             except requests.RequestException:
