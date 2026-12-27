@@ -511,6 +511,9 @@ class Inverter:
             sched: dict[str, Any] = {"enable": 0, "groups": []}
         else:
             sched = result
+            # Only a real reply says anything about our groups: observing
+            # the empty stand-in for ``null`` would forget what we wrote.
+            self._ledger.observe(sched.get("groups") or [])
         self._schedule_cache = sched
         return sched
 
@@ -1359,10 +1362,7 @@ class Inverter:
         return False
 
     def _log_unresolved_plant(self, plants: list[dict[str, Any]]) -> None:
-        described = ", ".join(
-            f"{plant.get('name', '?')}={plant.get('stationID', '?')}"
-            for plant in plants
-        )
+        described = ", ".join(str(plant.get("stationID", "?")) for plant in plants)
         _LOGGER.error(
             "Inverter serial %s is not in any of the %d plants on this "
             "FoxESS account (%s). Refusing to subscribe the WebSocket to "
