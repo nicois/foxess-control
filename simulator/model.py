@@ -245,6 +245,25 @@ class InverterModel:
     # When True, ``/op/v0/device/detail`` has no ``capacity`` field, as on
     # the M1-800-E (issue #13) and MQ2200-M-H (issue #33).
     detail_omits_capacity: bool = False
+    # Which schedule-write endpoints the device accepts (issue #28).  An
+    # EVO 10-5H answers errno 40257 to every ``/op/v0/device/scheduler/enable``
+    # write, and accepts ``/op/v1/device/scheduler/enable`` with the same
+    # flat group fields plus ``maxSoc``.  v1 without ``maxSoc`` is 40257;
+    # ``schedule_v1_accepted=False`` serves no v1 endpoint at all (HTTP 404).
+    schedule_v0_accepted: bool = True
+    schedule_v1_accepted: bool = True
+    # The version ("v0"/"v1") of every *accepted* schedule write, in order.
+    schedule_write_versions: list[str] = field(default_factory=list)
+    # The version of every write *refused* for its version (v0 on a device
+    # that does not accept v0, v1 without ``maxSoc``), in order.
+    schedule_rejected_versions: list[str] = field(default_factory=list)
+    # Issue #41: the cloud sometimes answers ``real/query`` with the same
+    # cached sample — values *and* ``time`` — for 30-55 minutes.  When True,
+    # every response repeats the last one served (per variable list).
+    real_time_frozen: bool = False
+    _real_time_cache: dict[tuple[str, ...], list[dict[str, Any]]] = field(
+        default_factory=dict, repr=False
+    )
 
     # --- Mode Scheduler master switch -------------------------------------
     # Mode Scheduler master switch, as reported by
@@ -750,7 +769,20 @@ class InverterModel:
         return max(0.0, self.load_kw + self.grid_export_kw - self.grid_import_kw)
 
     def get_real_time_response(self, variables: list[str]) -> list[dict[str, Any]]:
-        """Return real-time data in API format (with optional fuzzing)."""
+        """Return real-time data in API format (with optional fuzzing).
+
+        Carries the sample ``time`` the live API returns, from ``sim_time``.
+        With ``real_time_frozen`` the previous response for the same
+        variable list is repeated verbatim (issue #41).
+        """
+        key = tuple(variables)
+        if self.real_time_frozen and key in self._real_time_cache:
+            return self._real_time_cache[key]
+        response = self._build_real_time_response(variables)
+        self._real_time_cache[key] = response
+        return response
+
+    def _build_real_time_response(self, variables: list[str]) -> list[dict[str, Any]]:
         f = self._fuzz
         var_map: dict[str, float] = {
             "SoC": float(int(self.soc)),  # integer like real API (no fuzz)
@@ -793,7 +825,14 @@ class InverterModel:
             # 0) — see the ``unsupported_variables`` field docstring.
             if v in var_map and v not in unsupported:
                 datas.append({"variable": v, "value": var_map[v]})
-        return [{"datas": datas, "deviceSN": self.device_sn}]
+        return [
+            {
+                "datas": datas,
+                "deviceSN": self.device_sn,
+                # Format of the live API, e.g. "2026-11-18 07:46:12 UTC+0000".
+                "time": self.sim_time.strftime("%Y-%m-%d %H:%M:%S UTC+0000"),
+            }
+        ]
 
     def get_ws_message(self) -> dict[str, Any]:
         """Build a WebSocket push message from current state (with fuzzing)."""
@@ -864,6 +903,8 @@ class InverterModel:
             "device_type": self.device_type,
             "plant_id": self.plant_id,
             "fd_pwr_max_w": self.fd_pwr_limit_w(),
+            "schedule_write_versions": list(self.schedule_write_versions),
+            "schedule_rejected_versions": list(self.schedule_rejected_versions),
             "soc": round(self.soc, 2),
             "soc_int": int(self.soc),
             "battery_capacity_kwh": self.battery_capacity_kwh,

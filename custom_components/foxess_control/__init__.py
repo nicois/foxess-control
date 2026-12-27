@@ -7,7 +7,6 @@ import datetime
 import logging
 import os
 import time as _time
-import traceback
 import uuid
 from typing import TYPE_CHECKING, Any
 
@@ -124,6 +123,7 @@ from ._helpers import (
 from ._min_soc_capture import (
     async_setup_min_soc_capture as async_setup_min_soc_capture,
 )
+from ._schedule_ownership import async_setup_ownership, ownership_store
 from ._schedule_reconcile import (
     reconcile_schedule as reconcile_schedule,
 )
@@ -390,14 +390,15 @@ def _has_matching_schedule_group(
 ) -> bool:
     """Check if the inverter has a matching schedule group still active.
 
-    Matches on work mode only — the schedule end time may differ from the
-    session window end because C-027 sets a safe horizon (SoC/rate/safety).
+    Matches on work mode, among the groups we wrote — the schedule end time
+    may differ from the session window end because C-027 sets a safe horizon.
     """
     schedule = inverter.get_schedule()
+    owns = inverter.ledger.owns
     for group in schedule.get("groups", []):
         if _is_placeholder(group):
             continue
-        if group.get("workMode") == work_mode.value:
+        if group.get("workMode") == work_mode.value and owns(group):
             return True
     return False
 
@@ -1121,16 +1122,6 @@ def _should_start_realtime_ws(hass: HomeAssistant) -> bool:
 
 async def _maybe_start_realtime_ws(hass: HomeAssistant) -> None:
     """Start the WebSocket if conditions are met and it's not running."""
-    # Diagnostic (beta.8): capture every call site of WS-startup so we
-    # can identify what is keeping the connection alive during long
-    # idle periods.  Removed in a follow-up beta once the leak is
-    # fixed.  Tag "WS-DIAG:" so the user can grep the debug log.
-    _stack = "".join(traceback.format_stack(limit=12)[:-1])
-    _LOGGER.warning(
-        "WS-DIAG: _maybe_start_realtime_ws called; would_start=%s; stack:\n%s",
-        _should_start_realtime_ws(hass),
-        _stack,
-    )
     if not _should_start_realtime_ws(hass):
         # Reconcile DOWN: the gate is start-only, but it is the single
         # chokepoint every WS-aware listener tick and the always-mode
@@ -1258,15 +1249,6 @@ async def _stop_realtime_ws(hass: HomeAssistant) -> None:
     the fresh post-session values into the coordinator so the overview card
     immediately reflects reality.
     """
-    # Diagnostic (beta.8): capture every call site of WS-stop so we
-    # can correlate against _maybe_start_realtime_ws calls during the
-    # leak investigation.  Removed in a follow-up beta.
-    _stack = "".join(traceback.format_stack(limit=12)[:-1])
-    _LOGGER.warning(
-        "WS-DIAG: _stop_realtime_ws called; ws_present=%s; stack:\n%s",
-        DOMAIN in hass.data and _dd(hass).realtime_ws is not None,
-        _stack,
-    )
     if DOMAIN not in hass.data:
         return
     dd = _dd(hass)
@@ -1464,11 +1446,23 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         pass
     elif api_key:
         client = FoxESSClient(api_key, base_url=sim_url)
-        inverter = Inverter(client, entry.data[CONF_DEVICE_SERIAL])
+        from .domain_data import build_config
+
+        inverter = Inverter(
+            client,
+            entry.data[CONF_DEVICE_SERIAL],
+            schedule_api_version=build_config(dict(entry.options)).schedule_api_version,
+        )
         try:
             await hass.async_add_executor_job(lambda: inverter.max_power_w)
         except Exception as err:
             raise ConfigEntryNotReady(f"FoxESS Cloud unreachable: {err}") from err
+        if not entity_mode:
+            # Before the first schedule read, which the ledger learns from.
+            try:
+                await async_setup_ownership(hass, inverter, dd.store)
+            except Exception as err:
+                raise ConfigEntryNotReady(f"FoxESS Cloud unreachable: {err}") from err
     elif not entity_mode:
         raise ServiceValidationError(
             "No API key configured and entity mode is not active",
@@ -1869,6 +1863,8 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Clean up persistent storage when the integration is removed entirely."""
     store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
     await store.async_remove()
+    if serial := entry.data.get(CONF_DEVICE_SERIAL):
+        await ownership_store(hass, serial).async_remove()
 
 
 from ._services import _register_services as _register_services  # noqa: E402

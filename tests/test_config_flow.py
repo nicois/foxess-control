@@ -576,6 +576,16 @@ class TestSchemaBuildersNoEntry:
         assert CONF_MIN_SOC_ON_GRID in defaults
         assert CONF_BATTERY_CAPACITY_KWH in defaults
 
+    def test_min_soc_on_grid_accepts_slider_float(self) -> None:
+        """The options slider submits 10.0, which voluptuous ``int`` rejects."""
+        from custom_components.foxess_control.smart_battery.config_flow_base import (
+            battery_options_schema,
+        )
+
+        schema = battery_options_schema(None)
+        parsed = schema({CONF_MIN_SOC_ON_GRID: 10.0})
+        assert parsed[CONF_MIN_SOC_ON_GRID] == 10
+
 
 def test_additional_pv_schema_dict_exposes_key() -> None:
     """The AC-coupled additional-PV field appears in the options schema fragment."""

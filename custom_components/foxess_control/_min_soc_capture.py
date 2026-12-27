@@ -269,7 +269,8 @@ async def _capture_from_clean_device(
     from .foxess_adapter import _is_placeholder
 
     groups = [g for g in schedule.get("groups", []) if not _is_placeholder(g)]
-    if has_managed_override_group(groups):
+    # The user's own recurring groups say nothing about a session (D-070).
+    if has_managed_override_group([g for g in groups if inverter.ledger.owns(g)]):
         _LOGGER.warning(
             "Not capturing the inverter's Min SoC floor: a managed override "
             "group is still on the schedule, so the floor on the device may "

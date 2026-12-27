@@ -73,6 +73,7 @@ from .smart_battery.algorithms import (
 from .smart_battery.algorithms import (
     compute_safe_schedule_end as _compute_safe_schedule_end,
 )
+from .smart_battery.reconcile import CommandKind
 from .smart_battery.services import (
     resolve_start_end as _resolve_start_end,
 )
@@ -190,12 +191,26 @@ def _register_services(hass: HomeAssistant) -> None:
                 if g.get("workMode") == mode_filter:
                     continue
                 group = _sanitize_group(g)
-                group["enable"] = 1
+                group["enable"] = inverter.ledger.enable_for(g)
                 kept.append(group)
             if kept:
                 await hass.async_add_executor_job(inverter.set_schedule, kept)
             else:
                 await hass.async_add_executor_job(inverter.self_use, min_soc_on_grid)
+
+        # Tell the work-mode check the commanded mode was removed on
+        # purpose, as ``adapter.remove_override`` does.  This action
+        # cancels the session first, so the session's own teardown never
+        # records it: the check kept expecting e.g. ForceCharge and raised
+        # "Inverter is not applying schedule changes" (issue #32).
+        dd = _dd(hass)
+        commanded = dd.commanded_work_mode
+        if (
+            commanded is not None
+            and dd.commanded_kind != CommandKind.REMOVE.value
+            and mode_filter in (None, commanded)
+        ):
+            _record_commanded_mode(hass, WorkMode(commanded), kind=CommandKind.REMOVE)
 
         # Opt-in scheduler handback (issues #16, #4), after the override is
         # off and never before it.  This service does NOT go through
@@ -319,7 +334,7 @@ def _register_services(hass: HomeAssistant) -> None:
                 WorkMode.BACKUP,
                 force,
             )
-            await hass.async_add_executor_job(inverter.set_schedule, groups)
+            await hass.async_add_executor_job(inverter.set_schedule, groups, group)
             _record_commanded_mode(hass, WorkMode.BACKUP)
 
     async def handle_feedin(call: ServiceCall) -> None:
@@ -362,7 +377,7 @@ def _register_services(hass: HomeAssistant) -> None:
                 WorkMode.FEEDIN,
                 force,
             )
-            await hass.async_add_executor_job(inverter.set_schedule, groups)
+            await hass.async_add_executor_job(inverter.set_schedule, groups, group)
             _record_commanded_mode(hass, WorkMode.FEEDIN)
 
     async def _do_smart_discharge(
@@ -488,7 +503,7 @@ def _register_services(hass: HomeAssistant) -> None:
                     WorkMode.FORCE_DISCHARGE,
                     replace_conflicts,
                 )
-                await hass.async_add_executor_job(inverter.set_schedule, groups)
+                await hass.async_add_executor_job(inverter.set_schedule, groups, group)
                 _record_commanded_mode(hass, WorkMode.FORCE_DISCHARGE)
 
         conditions = [
@@ -769,6 +784,7 @@ def _register_services(hass: HomeAssistant) -> None:
                 await hass.async_add_executor_job(
                     inverter.set_schedule,
                     initial_groups,
+                    group,
                 )
                 _record_commanded_mode(hass, WorkMode.FORCE_CHARGE)
 

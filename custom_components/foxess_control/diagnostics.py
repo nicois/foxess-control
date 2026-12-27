@@ -135,9 +135,28 @@ async def async_get_config_entry_diagnostics(
             "schedule": _schedule_section(domain_data, _entity_mode, inverter),
             "handback": _handback_section(domain_data, _handback_enabled, inverter),
             "local_gateway": await _local_gateway_section(hass, coordinator),
+            "rest_freshness": _rest_freshness(coordinator),
         },
         REDACT_KEYS,
     )
+
+
+def _rest_freshness(coordinator: Any) -> dict[str, Any] | None:
+    """Repeated-cloud-sample telemetry for the REST poll (issue #41).
+
+    ``None`` for coordinators without a cloud REST poll (entity mode, the
+    local gateway).  Reports the current sample's time, how long it has
+    been returned, and the recent repeats, each noting whether the
+    additional PV variable was in the request.
+    """
+    snapshot = getattr(coordinator, "rest_freshness_snapshot", None)
+    if not callable(snapshot):
+        return None
+    try:
+        result = snapshot()
+    except Exception:  # noqa: BLE001 — diagnostics must never raise
+        return None
+    return result if isinstance(result, dict) else None
 
 
 async def _local_gateway_section(
@@ -243,6 +262,16 @@ def _schedule_section(
         "reconcile": getattr(domain_data, "last_schedule_reconcile", None),
         "last_write_failure": getattr(inverter, "last_write_failure", None),
         "last_write_ok_at": getattr(inverter, "last_write_ok_at", None),
+        # Issue #28: "auto" switches to v1 by itself, so report which
+        # endpoint writes go to now, not only what was configured.
+        "api_version": (
+            {
+                "configured": getattr(inverter, "schedule_api_version", None),
+                "in_use": getattr(inverter, "schedule_api_version_in_use", None),
+            }
+            if inverter is not None
+            else None
+        ),
     }
 
 

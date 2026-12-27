@@ -386,6 +386,7 @@ class TestMergeWithExisting:
     def test_auto_disabled_group_re_enabled(self) -> None:
         """Groups disabled by the API after their window are re-enabled."""
         inverter = MagicMock(spec=Inverter)
+        inverter.ledger.enable_for.return_value = 1
         inverter.get_schedule.return_value = {
             "enable": 1,
             "groups": [
@@ -597,6 +598,27 @@ class TestSanitizeGroup:
         result = _sanitize_group(raw)
         assert result["fdSoc"] == 20
         assert result["minSocOnGrid"] == 20
+
+    def test_self_use_keeps_min_soc_on_grid(self) -> None:
+        """Issue #59: a Self Use group's floor is not lowered to its fdSoc.
+
+        fdSoc does nothing in Self Use, so it is raised to the floor
+        (satisfying C-008) rather than the floor being dropped (P-002).
+        """
+        raw: dict[str, Any] = {
+            "enable": 1,
+            "startHour": 0,
+            "startMinute": 0,
+            "endHour": 23,
+            "endMinute": 59,
+            "workMode": "SelfUse",
+            "minSocOnGrid": 15,
+            "fdSoc": 11,
+            "fdPwr": 10500,
+        }
+        result = _sanitize_group(raw)
+        assert result["minSocOnGrid"] == 15
+        assert result["fdSoc"] == 15
 
 
 class TestIsPlaceholder:
@@ -995,6 +1017,7 @@ class TestRemoveModeFromSchedule:
             "groups": [
                 {"workMode": "Invalid", "enable": 0},
                 self._make_group("ForceCharge", 2, 6),
+                self._make_group("ForceDischarge", 17, 20),
             ]
         }
 
@@ -1005,11 +1028,13 @@ class TestRemoveModeFromSchedule:
         assert len(groups) == 1
         assert groups[0]["workMode"] == "ForceCharge"
 
-    def test_re_enables_disabled_groups(self) -> None:
+    def test_re_enables_auto_disabled_groups(self) -> None:
         inv = MagicMock(spec=Inverter)
+        inv.ledger.enable_for.return_value = 1
         inv.get_schedule.return_value = {
             "groups": [
                 {**self._make_group("ForceCharge", 2, 6), "enable": 0},
+                self._make_group("ForceDischarge", 17, 20),
             ]
         }
 

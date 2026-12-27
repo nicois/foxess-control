@@ -44,6 +44,12 @@ nested `datas` array:
 Each entry in `datas` also includes `name` (human-readable) and `unit` fields not
 mentioned in the docs.
 
+`time` is the sample's time. The cloud sometimes returns the same cached sample, with
+the same values and `time`, for 30-55 minutes. One user saw it reproducibly whenever
+`meterPower2` was among the requested variables (issue #41). Compare `time` with the
+previous response to detect it; parse it at your own risk, because the time-zone suffix
+(`AEST+1000`) is not documented.
+
 ## Scheduler Get (`/op/v0/device/scheduler/get`)
 
 **Documentation implies:** Returns a list of schedule groups.
@@ -138,8 +144,22 @@ fails — including the SelfUse baseline written on session teardown:
 | H3-12.0-M | 12 | 12600 | 12000 (inferred) | **40257** |
 | H3-15.0-Smart | 15 | 15750 | 15000 (inferred) | **40257** |
 | EVO 10-5-H | 5 | 5250 | 5000 (inferred) | **40257** |
+| KH9.9 | 9 (truncated) | 9450 | ~10400 | accepted, but ~1 kW below what the app allows (issue #34) |
 
-Always clamp `fdPwr` to the declared ceiling before writing (see C-042).
+Always clamp `fdPwr` to the declared ceiling before writing, and prefer the declared
+ceiling over `capacity * 1050` as the inverter's maximum power in both directions: `capacity`
+is an integer, so it also *undershoots* on fractional ratings such as the KH9.9 (see C-042).
+
+## Scheduler Enable — some devices accept only the v1 endpoint
+
+**Documentation says:** `/op/v0/device/scheduler/enable` and `/op/v1/device/scheduler/enable`
+are alternatives.
+
+**Actual behaviour:** an EVO 10-5H refuses *every* v0 write with errno `40257`, whatever
+the values, and accepts the same request on v1 with flat group fields plus `maxSoc`. v1
+with the values nested under `extraParam` is also refused (issue #28). Other reported
+models work on v0, and v1 has not been tried on them. Write via v0 and retry once via v1
+on `40257` (D-068).
 
 ## Scheduler Enable (`/op/v0/device/scheduler/enable`) — `fdPwr` must be non-zero
 
@@ -153,8 +173,9 @@ default.
 
 The inverter's rated power can be derived from the `capacity` field in the device detail
 response (`/op/v0/device/detail`), which returns the rating in kW (e.g. `10` for a KH10).
-The FoxESS app uses `capacity * 1050` as the `fdPwr` value. This module queries device
-detail on first use and caches the result as `Inverter.max_power_w`.
+The FoxESS app uses `capacity * 1050` as the `fdPwr` value. This module uses the
+device-declared `fdpwr` maximum when there is one and `capacity * 1050` otherwise, and
+caches the result as `Inverter.max_power_w`.
 
 ## Scheduler Enable — time segments must not overlap
 
@@ -172,7 +193,9 @@ the SelfUse window must start after the preceding slot ends.
 **Actual behaviour:** Sending `fdSoc` below `11` causes errno `40257`. Additionally,
 `minSocOnGrid` must be less than or equal to `fdSoc`, otherwise the same error occurs.
 This module clamps values accordingly: `fdSoc = max(fdSoc, 11)` and
-`minSocOnGrid = min(minSocOnGrid, fdSoc)`.
+`minSocOnGrid = min(minSocOnGrid, fdSoc)`. In a `SelfUse` group `fdSoc`
+has no effect, so `fdSoc` is first raised to `minSocOnGrid` and the floor
+is kept (issue #59).
 
 ## Scheduler Enable — extra fields are rejected
 

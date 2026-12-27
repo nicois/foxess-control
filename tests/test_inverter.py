@@ -5,12 +5,12 @@ Uses the FoxESS simulator for realistic HTTP interactions.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from custom_components.foxess_control.foxess.client import FoxESSClient
-from custom_components.foxess_control.foxess.inverter import Inverter
+from custom_components.foxess_control.foxess.inverter import Inverter, WorkMode
 
 if TYPE_CHECKING:
     from .conftest import SimulatorHandle
@@ -46,6 +46,55 @@ def test_self_use(foxess_sim: SimulatorHandle) -> None:
     state = foxess_sim.state()
     assert state["schedule_enabled"]
     assert state["work_mode"] == "SelfUse"
+
+
+class TestSelfUseKeepsMinSocOnGrid:
+    """Issue #59: self-use must write the configured Min SoC on grid.
+
+    ``self_use`` passed no ``fd_soc``, so the 11 % default reached the
+    ``minSocOnGrid <= fdSoc`` clamp (C-008) and pulled a 15 % floor down to
+    11 %.  In Self Use ``fdSoc`` drives nothing, so the floor must win:
+    ``fdSoc`` is raised to it instead (P-002).
+    """
+
+    def _self_use_group(self, sim: SimulatorHandle) -> dict[str, Any]:
+        groups: list[dict[str, Any]] = [
+            g for g in sim.state()["schedule_groups"] if g["workMode"] == "SelfUse"
+        ]
+        assert len(groups) == 1
+        return groups[0]
+
+    def test_floor_above_api_minimum_is_written(
+        self, foxess_sim: SimulatorHandle
+    ) -> None:
+        inv = _make_inv(foxess_sim)
+        inv.self_use(min_soc_on_grid=15, api_min_soc=11)
+        group = self._self_use_group(foxess_sim)
+        assert group["minSocOnGrid"] == 15
+        assert group["fdSoc"] >= group["minSocOnGrid"]
+
+    def test_set_work_mode_self_use_with_low_fd_soc(
+        self, foxess_sim: SimulatorHandle
+    ) -> None:
+        inv = _make_inv(foxess_sim)
+        inv.set_work_mode(WorkMode.SELF_USE, min_soc_on_grid=40, fd_soc=11)
+        group = self._self_use_group(foxess_sim)
+        assert group["minSocOnGrid"] == 40
+        assert group["fdSoc"] == 40
+
+    def test_force_discharge_still_clamps_floor_to_target(
+        self, foxess_sim: SimulatorHandle
+    ) -> None:
+        """Force discharge keeps C-008's clamp: fdSoc is its stop SoC."""
+        inv = _make_inv(foxess_sim)
+        inv.force_discharge(min_soc=20, min_soc_on_grid=50)
+        groups = [
+            g
+            for g in foxess_sim.state()["schedule_groups"]
+            if g["workMode"] == "ForceDischarge"
+        ]
+        assert groups[0]["fdSoc"] == 20
+        assert groups[0]["minSocOnGrid"] == 20
 
 
 def test_force_charge(foxess_sim: SimulatorHandle) -> None:

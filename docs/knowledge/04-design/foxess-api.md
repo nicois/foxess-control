@@ -110,6 +110,76 @@ without draining the battery), P-006 (exposes a native mode)
 `tests/test_init.py::TestMergeWithExisting::test_overlapping_backup_group_is_a_conflict`,
 `tests/test_schedule_reconcile.py::TestFindOrphanModes::test_backup_group_is_never_an_orphan`
 
+### D-070: Only groups we wrote are ours to change
+**Decision**: Record the mode and window of every schedule group the
+integration writes (`foxess/schedule_ledger.py`, persisted by
+`_schedule_ownership.py`). Only a recorded group is replaced by a new
+session, removed at teardown, or swept at startup. Every other group is
+kept, conflicts if it overlaps a new window, and is listed in the
+`unowned_schedule_groups` repair at startup. `clear_overrides` and
+`replace_conflicts` are explicit, so they still remove any group.
+A disabled group is written back enabled only if its window ended
+between it last being seen on and first being seen off.
+**Context**: Issues #47 and #31. Groups were matched by work mode alone,
+so startup deleted app-made schedules and sessions deleted or enabled the
+user's groups. One user woke to a flat battery and peak-rate import.
+**Rationale**: The schedule format has no owner field, so a separate
+record is the only evidence. It holds the window *as written*, because
+C-027 makes that differ from the session's. FoxESS itself switches a group
+off after its daily window, so "off" alone does not say who did it.
+**Priority served**: P-002 (Respect minimum state of charge), P-005
+(Operational transparency)
+**Trades against**: P-003 marginally: an overlapping user group now stops
+a session from starting instead of being replaced
+**Classification**: safety
+**Known limits**: A disabled group first seen after its window has passed
+is assumed to be FoxESS's doing until its next window shows otherwise. A
+user's change made while Home Assistant is down can be misread the same way.
+During a session, its cached copy of the schedule is rewritten on each power
+change, so edits made in the app meanwhile are lost.
+**Alternatives considered**:
+- Report instead of delete, without a record: rejected; our own leftovers
+  (issue #11) would then never be removed.
+- Remove unrecorded groups once on upgrade: rejected; they are
+  indistinguishable from the user's.
+**Traces**: C-018, C-025; `tests/test_schedule_ownership.py`
+
+### D-068: Schedule writes default to v0, fall back to v1, and can be pinned
+**Decision**: Schedule writes go to `/op/v0/device/scheduler/enable` by
+default. In `auto` mode (the default), a v0 write refused with errno
+40257 is retried once via `/op/v1/device/scheduler/enable`, with the
+same flat group fields plus `maxSoc` (100 unless the group has one,
+clamped to a declared `maxsoc` range). If v1 is accepted, later writes
+go straight to v1 for the rest of the process. Once a v0 write has
+succeeded, a later v0 40257 is about the values, so there's no v1
+retry. A **Schedule write API** option (`auto` / `v0` / `v1`) lets the
+user pin one version.
+**Context**: An EVO 10-5H refuses every v0 write with 40257 and accepts
+v1 (issue #28). Every other reported model works on v0, and v1 has
+never been tested on them. All schedule writes, including session
+teardown, go through one endpoint, so a wrong guess breaks every
+session.
+**Rationale**: `auto` never changes what a working device is sent: v1
+is only tried after v0 has refused, and never after v0 has worked. The
+pinned options let an EVO owner skip the doomed v0 call on every
+restart, and let anyone override the automatic choice if it's wrong.
+Diagnostics report both the configured and the in-use version
+(`schedule.api_version`), and when v1 also refuses, the v0 failure stays
+the primary `last_write_failure` with the v1 attempt beside it.
+**Priority served**: P-006 (Brand portability across FoxESS models),
+P-005 (the version in use is visible)
+**Trades against**: P-004 marginally: in `auto`, a v1-only device pays
+one extra rate-limited call per restart.
+**Classification**: compatibility
+**Alternatives considered**:
+- Switch everyone to v1: rejected; untested on every working model.
+- Choose the version from the declared `maxsoc` property: rejected for
+  now; it assumes "declares `maxsoc`" means "needs v1".
+- Persist the learned version across restarts: not needed; the pinned
+  option covers it.
+**Traces**: C-042; `tests/test_scheduler_device_limits.py::TestScheduleApiVersion`,
+`tests/test_schedule_api_version_options.py`, `tests/test_diagnostics.py::TestScheduleSection::test_reports_the_schedule_api_version`
+
 ### D-033: BMS battery temperature via web portal API
 **Decision**: Expose the BMS cell temperature as a sensor
 (`sensor.foxess_bms_battery_temperature`) by querying

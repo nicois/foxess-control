@@ -350,12 +350,10 @@ safety_floor_w = int(peak × DISCHARGE_SAFETY_FACTOR × 1000)
 ```
 
 **Action.** When constructing `paced_power_w`, ensure it is **never
-below `safety_floor_w`** unless the floor itself exceeds
-`max_power_w`. The clamp is:
+below `safety_floor_w`**, itself capped at `max_power_w`:
 
 ```
-if 0 < safety_floor_w <= max_power_w:
-    paced_power_w = max(paced_power_w, safety_floor_w)
+paced_power_w = max(paced_power_w, min(safety_floor_w, max_power_w))
 ```
 
 When the safety floor exceeds `max_power_w` — i.e. peak load alone

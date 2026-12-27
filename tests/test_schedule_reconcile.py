@@ -167,7 +167,7 @@ class TestReconcileOrchestrator:
         self, foxess_sim: Any, reconcile_hass: Any
     ) -> None:
         inv = _inv(foxess_sim)
-        inv.set_schedule([_force_charge_group()])
+        inv.set_schedule([_force_charge_group()], _force_charge_group())
         await reconcile_schedule(reconcile_hass, inv)
         assert _enabled_managed(inv) == []
         dd = _dd(reconcile_hass)
@@ -182,7 +182,7 @@ class TestReconcileOrchestrator:
         self, foxess_sim: Any, reconcile_hass: Any
     ) -> None:
         inv = _inv(foxess_sim)
-        inv.set_schedule([_force_charge_group()])
+        inv.set_schedule([_force_charge_group()], _force_charge_group())
         now = datetime.datetime.now(datetime.UTC)
         # window must MATCH the group (start 11:00, end 13:59) for coverage
         start = now.replace(hour=11, minute=0, second=0, microsecond=0)
@@ -279,7 +279,9 @@ class TestReconcileOrchestrator:
             scheduler_work_modes=["SelfUse", "ForceCharge", "ForceDischarge(BAT)"]
         )
         inv = _inv(foxess_sim)
-        inv.set_schedule([_force_charge_group(), _unmanaged_group()])
+        inv.set_schedule(
+            [_force_charge_group(), _unmanaged_group()], _force_charge_group()
+        )
         await reconcile_schedule(reconcile_hass, inv)
         assert "ForceCharge" in _enabled_managed(inv)
         reconcile = _dd(reconcile_hass).last_schedule_reconcile

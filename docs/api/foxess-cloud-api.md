@@ -366,6 +366,13 @@ Two things to know that diverge from the public docs:
   nested `datas` array. The docs imply a flat `[{variable, value}]`.
 - Each `datas` entry has `name` (human-readable) and `unit` fields
   not mentioned in the docs. Treat extra fields as advisory.
+- `time` is the time of the **sample**, not of the request. The cloud
+  can answer with the same cached sample (values *and* `time`) for
+  30-55 minutes. One user saw this whenever `meterPower2` was in the
+  variable list (issue #41). An unchanged `time` is the only sign. A
+  repeat across two polls is normal, because the datalogger uploads
+  every few minutes. This integration treats a sample repeated for more
+  than 15 minutes as stale.
 
 **Instantaneous power variables** (kW floats): `SoC` (%),
 `batChargePower`, `batDischargePower`, `loadsPower`, `pvPower`,
@@ -481,6 +488,14 @@ the signal of success.
 This endpoint is **full-replacement**: every write replaces the
 entire schedule. There is no patch / merge endpoint. Read-modify-write
 is the contract — see §5.
+
+**v1 variant.** `POST /op/v1/device/scheduler/enable` takes the same
+body, with the same flat group fields (not nested under `extraParam`),
+and every group also needs `maxSoc`. Some devices accept only v1: an
+EVO 10-5H refuses every v0 write with errno 40257 (issue #28), and also
+refuses v1 if the values are nested under `extraParam`. This integration
+writes via v0, retries once via v1 when v0 is refused, and lets the
+user pin either version (D-068).
 
 ### `POST /op/v0/device/scheduler/get`
 
@@ -736,7 +751,10 @@ are rejected by `scheduler/enable` with `errno 40257`. **Clamp to
 these ranges before writing** (`C-042`): `capacity * 1050` matches
 `fdpwr.range.max` on a KH10 but overshoots on H3 / EVO families,
 where the declared ceiling is the plain nameplate rating — the cause
-of "40257 on every write" reports (issues #12, #14, #17).
+of "40257 on every write" reports (issues #12, #14, #17). It also
+*undershoots* where `capacity` truncates a fractional rating (a KH9.9
+reports `9`: 9450 W against a declared ~10400 W, issue #34), so use
+the declared ceiling as the maximum power whenever it is present.
 
 Group shape differs from `/op/v0/`: value fields are nested under
 `extraParam`. Read this endpoint for the ranges; keep writing via
@@ -772,7 +790,9 @@ violated. **Validate them client-side before writing.**
 - **`fdSoc >= 11`** (`C-008`). Sending `fdSoc < 11` returns
   `errno 40257`. Clamp client-side.
 - **`minSocOnGrid <= fdSoc`** (`C-008`). Same error code on
-  violation. Clamp `minSocOnGrid = min(minSocOnGrid, fdSoc)`.
+  violation. Clamp `minSocOnGrid = min(minSocOnGrid, fdSoc)`. In a
+  `SelfUse` group `fdSoc` has no effect: raise `fdSoc` to `minSocOnGrid`
+  instead, so the user's floor is kept (`P-002`, issue #59).
 - **`fdPwr > 0`** (`C-008`-adjacent). Sending `fdPwr: 0` returns
   `errno 40257` despite the docs implying `0` means "no limit". The
   FoxESS app writes `capacity_kw * 1050` watts as the default; do
@@ -807,6 +827,7 @@ violated. **Validate them client-side before writing.**
      endpoint returns extras (`id`, `properties`, etc.); the write
      endpoint rejects them with `errno 40257`. (`D-014`.)
    - Clamp `fdSoc = max(fdSoc, 11)`.
+   - In a `SelfUse` group, raise `fdSoc = max(fdSoc, minSocOnGrid)`.
    - Clamp `minSocOnGrid = min(minSocOnGrid, fdSoc)`.
 3. **Merge / replace** as needed for the change you want to make.
 4. **Re-validate** invariants (§5 hard invariants).

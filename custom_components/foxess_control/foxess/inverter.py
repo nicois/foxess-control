@@ -11,6 +11,8 @@ import requests
 from ..smart_battery.events import SCHEDULE_WRITE, emit_event
 from ..smart_battery.logging import attach_diagnostic_context
 from ..smart_battery.types import MinSocSettings, ScheduleGroup, WorkMode
+from .client import FoxESSApiError
+from .schedule_ledger import ScheduleLedger
 
 if TYPE_CHECKING:
     from .client import FoxESSClient
@@ -20,6 +22,18 @@ __all__ = ["Inverter", "MinSocSettings", "ScheduleGroup", "WorkMode"]
 _LOGGER = logging.getLogger(__name__)
 
 _SCHEDULE_ENDPOINT = "/op/v0/device/scheduler/enable"
+# Issue #28: an EVO 10-5H refuses every v0 write with errno 40257 and accepts
+# v1, which takes the same flat group fields plus ``maxSoc``.  Which version
+# a device needs is not knowable in advance; see :meth:`Inverter._post_schedule`.
+_SCHEDULE_ENDPOINTS: dict[str, str] = {
+    "v0": _SCHEDULE_ENDPOINT,
+    "v1": "/op/v1/device/scheduler/enable",
+}
+SCHEDULE_API_AUTO = "auto"
+SCHEDULE_API_VERSIONS: tuple[str, ...] = (SCHEDULE_API_AUTO, "v0", "v1")
+# ``maxSoc`` written on v1 groups that do not carry one: the charge ceiling,
+# so "no ceiling" is 100 %, clamped to the device-declared range if any.
+_DEFAULT_MAX_SOC = 100
 
 # Returns, per device, a ``properties`` map describing the accepted range
 # of every schedule-group field plus the supported work-mode enumeration.
@@ -50,9 +64,26 @@ _CLAMPED_FIELDS: tuple[tuple[str, str], ...] = (
     ("fdPwr", "fdpwr"),
     ("fdSoc", "fdsoc"),
     ("minSocOnGrid", "minsocongrid"),
+    ("maxSoc", "maxsoc"),
 )
 
 _PLACEHOLDER_WORK_MODES = frozenset({"Invalid", ""})
+
+
+def _real_time_sample(result: Any) -> str | None:
+    """The cloud's sample ``time`` of a real-time query response, or ``None``.
+
+    Kept as the raw string and only ever compared for equality: an unchanged
+    ``time`` means the cloud answered with the same sample (issue #41), and
+    comparing strings avoids parsing a format FoxESS does not document.
+    """
+    if isinstance(result, list) and result:
+        first = result[0]
+        if isinstance(first, dict):
+            sample = first.get("time")
+            if isinstance(sample, str) and sample:
+                return sample
+    return None
 
 
 def _parse_real_time(result: Any) -> dict[str, Any]:
@@ -76,9 +107,29 @@ class Inverter:
     # the fdPwr value in watts.  The FoxESS app uses capacity * 1050.
     CAPACITY_TO_FD_PWR = 1050
 
-    def __init__(self, client: FoxESSClient, serial_number: str) -> None:
+    def __init__(
+        self,
+        client: FoxESSClient,
+        serial_number: str,
+        schedule_api_version: str = SCHEDULE_API_AUTO,
+    ) -> None:
         self.client = client
         self.sn = serial_number
+        if schedule_api_version not in SCHEDULE_API_VERSIONS:
+            schedule_api_version = SCHEDULE_API_AUTO
+        # The user's choice: ``auto`` (v0, falling back to v1 on a v0 40257)
+        # or a pinned ``v0`` / ``v1``.  See :meth:`_post_schedule`.
+        self.schedule_api_version = schedule_api_version
+        # ``auto`` only: set to "v1" once a v0 write was refused and v1 took
+        # it, so later writes skip the doomed v0 attempt.  Per process: one
+        # wasted call per restart is the price of never guessing.
+        self._learned_schedule_version: str | None = None
+        # The sample ``time`` of the last :meth:`get_real_time` response
+        # (issue #41); ``None`` if the response carried none.
+        self.last_real_time_sample: str | None = None
+        # ``auto`` only: True once a v0 write has succeeded.  After that a
+        # v0 40257 is about the values, not the endpoint, so no v1 retry.
+        self._v0_confirmed = False
         self._max_power_w: int | None = None
         self._device_type: str | None = None
         self._scheduler_properties: dict[str, Any] | None = None
@@ -105,59 +156,64 @@ class Inverter:
         # failure is distinguishable from a current one (C-020): without it
         # every report that ever had one bad write would look broken.
         self.last_write_ok_at: str | None = None
+        self._ledger = ScheduleLedger()
+
+    @property
+    def ledger(self) -> ScheduleLedger:
+        """Which schedule groups are ours (issues #47, #31)."""
+        return self._ledger
 
     @property
     def max_power_w(self) -> int:
         """Inverter rated power in watts — the ceiling for ``fdPwr`` writes.
 
-        Derived from the ``capacity`` field of device detail (kW) via the
-        ``capacity * 1050`` factor the FoxESS app uses, then clamped to the
-        maximum ``fdPwr`` the device itself declares (see
-        :attr:`fd_pwr_limit_w`).
+        The maximum ``fdPwr`` the device itself declares (see
+        :attr:`fd_pwr_limit_w`) when it declares one; otherwise the
+        ``capacity`` field of device detail (kW) times the ``* 1050`` factor
+        the FoxESS app uses.
 
-        The ``* 1050`` factor was reverse-engineered from a KH10, whose
-        declared ceiling happens to be exactly ``capacity * 1050``.  Other
-        model families (H3, EVO) declare the plain nameplate rating, so the
-        factor overshoots and *every* schedule write — including the SelfUse
-        baseline written on session teardown — is rejected with errno 40257
-        (issues #12, #14, #17).  Clamping is one-directional: the declared
-        ceiling can only lower the value, never raise it above the rating.
+        The declared ceiling wins in **both** directions (C-042):
+
+        * The ``* 1050`` factor was reverse-engineered from a KH10, whose
+          declared ceiling happens to be exactly ``capacity * 1050``.  H3 and
+          EVO models declare the plain nameplate rating, so the factor
+          overshoots and *every* schedule write is rejected with errno 40257
+          (issues #12, #14, #17).
+        * A KH9.9 reports ``capacity: 9`` — an integer — so the factor
+          undershoots at 9450 W while the device declares, and the FoxESS
+          app allows, about 10400 W (issue #34).
+
+        A declared value the device then refuses is rejected by the API, so
+        trusting the declaration cannot write past what the inverter
+        accepts.  Device detail without ``capacity`` (issues #13, #33) is
+        covered by the same rule; it fails only if neither is available.
         """
         if self._max_power_w is None:
             detail = self.get_detail()
             self._device_type = detail.get("deviceType")
             capacity_kw: float = detail.get("capacity") or 0
-            if capacity_kw <= 0:
-                # Issues #13 (M1-800-E), #33 (MQ2200-M-H): some models omit
-                # ``capacity``.  The device's own declared fdPwr ceiling is
-                # then the only rating there is, and it is authoritative.
-                declared = self.fd_pwr_limit_w
-                if declared is None or declared <= 0:
-                    raise RuntimeError(
-                        "Could not determine inverter capacity from device "
-                        "detail, and the device declares no fdPwr limit"
-                    )
-                _LOGGER.info(
-                    "Inverter %s reports no capacity; using its declared "
-                    "maximum fdPwr of %d W",
-                    self._device_type or self.sn,
-                    declared,
-                )
-                self._max_power_w = declared
-                return self._max_power_w
-            rated_w = int(capacity_kw * self.CAPACITY_TO_FD_PWR)
+            rated_w = (
+                int(capacity_kw * self.CAPACITY_TO_FD_PWR) if capacity_kw > 0 else None
+            )
             declared = self.fd_pwr_limit_w
-            if declared is not None and declared < rated_w:
-                _LOGGER.info(
-                    "Inverter %s declares a maximum fdPwr of %d W; using that "
-                    "instead of the %d W derived from its %s kW rating",
-                    self._device_type or self.sn,
-                    declared,
-                    rated_w,
-                    capacity_kw,
+            if declared is not None and declared > 0:
+                if declared != rated_w:
+                    _LOGGER.info(
+                        "Inverter %s declares a maximum fdPwr of %d W; using that "
+                        "instead of the %s derived from its capacity (%s kW)",
+                        self._device_type or self.sn,
+                        declared,
+                        f"{rated_w} W" if rated_w is not None else "nothing",
+                        capacity_kw or "not reported",
+                    )
+                self._max_power_w = declared
+            elif rated_w is not None:
+                self._max_power_w = rated_w
+            else:
+                raise RuntimeError(
+                    "Could not determine inverter capacity from device "
+                    "detail, and the device declares no fdPwr limit"
                 )
-                rated_w = declared
-            self._max_power_w = rated_w
         return self._max_power_w
 
     @property
@@ -423,6 +479,7 @@ class Inverter:
         if result is None:
             return {"enable": 0, "groups": []}
         sched: dict[str, Any] = result
+        self._ledger.observe(sched.get("groups") or [])
         return sched
 
     # --- Mode Scheduler master switch ---
@@ -732,6 +789,7 @@ class Inverter:
         payload: list[ScheduleGroup],
         call_site: str,
         err: BaseException,
+        endpoint: str = _SCHEDULE_ENDPOINT,
     ) -> None:
         """Retain a rejected schedule payload so diagnostics can name the field.
 
@@ -760,7 +818,7 @@ class Inverter:
         """
         record: dict[str, Any] = {
             "at": datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"),
-            "endpoint": _SCHEDULE_ENDPOINT,
+            "endpoint": endpoint,
             "call_site": call_site,
             "groups": [dict(g) for g in payload],
             "exc_type": type(err).__name__,
@@ -798,14 +856,62 @@ class Inverter:
         # Groups are inert while the master switch is off, and whether this
         # POST implies the switch is unverified — so assert it explicitly.
         self._ensure_scheduler_enabled()
+
+        version = self._schedule_version_to_try()
         try:
-            response = self.client.post(
-                _SCHEDULE_ENDPOINT,
-                {"deviceSN": self.sn, "groups": payload},
+            sent, response = self._post_schedule_version(version, payload)
+        except FoxESSApiError as err:
+            self._retain_write_failure(
+                payload, call_site, err, _SCHEDULE_ENDPOINTS[version]
+            )
+            if not (
+                self.schedule_api_version == SCHEDULE_API_AUTO
+                and version == "v0"
+                and err.errno == 40257
+                and not self._v0_confirmed
+            ):
+                raise
+            # Issue #28: some devices refuse every v0 write.  Try v1 once.
+            # If v1 refuses too, the v0 failure stays the primary record
+            # (it is what this device has always been sent) and the v1
+            # attempt is noted beside it.
+            _LOGGER.info(
+                "Inverter %s refused the schedule via v0 (errno 40257); "
+                "retrying via %s",
+                self._device_type or self.sn,
+                _SCHEDULE_ENDPOINTS["v1"],
+            )
+            v0_failure = self.last_write_failure
+            version = "v1"
+            try:
+                sent, response = self._post_schedule_version(version, payload)
+            except Exception as err_v1:
+                if v0_failure is not None:
+                    v0_failure["v1_retry"] = {
+                        "endpoint": _SCHEDULE_ENDPOINTS[version],
+                        "exc_type": type(err_v1).__name__,
+                        "error": str(err_v1),
+                    }
+                    self.last_write_failure = v0_failure
+                    # The exception carries a copy; refresh it so the
+                    # listener's Recent Errors record shows the v1 attempt.
+                    attach_diagnostic_context(err, v0_failure)
+                raise err from err_v1
+            self._learned_schedule_version = version
+            _LOGGER.warning(
+                "Inverter %s accepts schedule writes only via %s; using it from "
+                "now on. Set the 'Schedule write API' option to v1 to skip the "
+                "v0 attempt after a restart",
+                self._device_type or self.sn,
+                _SCHEDULE_ENDPOINTS[version],
             )
         except Exception as err:
-            self._retain_write_failure(payload, call_site, err)
+            self._retain_write_failure(
+                payload, call_site, err, _SCHEDULE_ENDPOINTS[version]
+            )
             raise
+        if version == "v0":
+            self._v0_confirmed = True
         self.last_write_ok_at = datetime.datetime.now(datetime.UTC).isoformat(
             timespec="seconds"
         )
@@ -814,11 +920,44 @@ class Inverter:
         emit_event(
             _LOGGER,
             SCHEDULE_WRITE,
-            groups=[dict(g) for g in payload],
+            groups=[dict(g) for g in sent],
             response=response,
-            endpoint=_SCHEDULE_ENDPOINT,
+            endpoint=_SCHEDULE_ENDPOINTS[version],
             call_site=call_site,
         )
+
+    def _schedule_version_to_try(self) -> str:
+        """The version for the next write: pinned, learned, or v0."""
+        if self.schedule_api_version != SCHEDULE_API_AUTO:
+            return self.schedule_api_version
+        return self._learned_schedule_version or "v0"
+
+    @property
+    def schedule_api_version_in_use(self) -> str:
+        """The version schedule writes go to now (diagnostics, C-020)."""
+        return self._schedule_version_to_try()
+
+    def _post_schedule_version(
+        self, version: str, payload: list[ScheduleGroup]
+    ) -> tuple[list[ScheduleGroup], Any]:
+        """POST *payload* to the *version* endpoint; return (sent, response).
+
+        v1 needs ``maxSoc`` on every group, including groups read back from
+        the v0 ``scheduler/get``, which carry none.
+        """
+        sent = payload
+        if version == "v1":
+            with_max_soc: list[ScheduleGroup] = []
+            for group in payload:
+                adjusted: dict[str, Any] = dict(group)
+                adjusted.setdefault("maxSoc", _DEFAULT_MAX_SOC)
+                with_max_soc.append(adjusted)  # type: ignore[arg-type]
+            sent = self._clamp_to_declared_ranges(with_max_soc)
+        response = self.client.post(
+            _SCHEDULE_ENDPOINTS[version],
+            {"deviceSN": self.sn, "groups": sent},
+        )
+        return sent, response
 
     def set_work_mode(
         self,
@@ -845,7 +984,8 @@ class Inverter:
             api_min_soc: Minimum fdSoc accepted by the API (default 11).
 
         The FoxESS API requires ``fdSoc >= api_min_soc`` and
-        ``minSocOnGrid <= fdSoc``.
+        ``minSocOnGrid <= fdSoc``.  In Self Use ``fdSoc`` is raised to the
+        floor; in every other mode the floor is clamped to ``fdSoc``.
         """
         if fd_pwr is None:
             fd_pwr = self.max_power_w
@@ -855,6 +995,10 @@ class Inverter:
             fd_soc = 100
 
         fd_soc = max(fd_soc, api_min_soc)
+        if mode == WorkMode.SELF_USE:
+            # fdSoc drives nothing in Self Use: raise it to the floor rather
+            # than lowering the user's floor to it (issue #59, P-002).
+            fd_soc = max(fd_soc, min_soc_on_grid)
         min_soc_on_grid = min(min_soc_on_grid, fd_soc)
 
         group: ScheduleGroup = {
@@ -868,14 +1012,22 @@ class Inverter:
             "fdSoc": fd_soc,
             "fdPwr": fd_pwr,
         }
+        self._ledger.claim(group)
         self._post_schedule([group], call_site="Inverter.set_work_mode")
 
-    def set_schedule(self, groups: list[ScheduleGroup]) -> None:
+    def set_schedule(
+        self, groups: list[ScheduleGroup], own: ScheduleGroup | None = None
+    ) -> None:
         """Set arbitrary scheduler time segments for fine-grained control.
 
         Each group dict should have: enable, startHour, startMinute,
         endHour, endMinute, workMode, minSocOnGrid, fdSoc, fdPwr.
+
+        *own* is the one group in *groups* this integration is adding or
+        updating, if any; the rest are passed through for their owner.
         """
+        if own is not None:
+            self._ledger.claim(own)
         self._post_schedule(list(groups), call_site="Inverter.set_schedule")
 
     # --- Convenience methods ---
@@ -997,9 +1149,15 @@ class Inverter:
         return result
 
     def get_real_time(self, variables: list[str]) -> dict[str, Any]:
-        """Query arbitrary real-time variables."""
+        """Query arbitrary real-time variables.
+
+        Also records the response's sample time in
+        :attr:`last_real_time_sample`, so a caller can tell a fresh sample
+        from a repeated one (issue #41).
+        """
         result: Any = self.client.post(
             "/op/v0/device/real/query",
             {"sn": self.sn, "variables": variables},
         )
+        self.last_real_time_sample = _real_time_sample(result)
         return _parse_real_time(result)
