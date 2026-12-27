@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.23-beta.5
 
 ### Fixed
 - **Reading the battery temperature no longer postpones the regular data poll (issue #50).** With web credentials set, each temperature reading restarted the 5-minute timer, so while live data was streaming the full poll could be put off again and again.
