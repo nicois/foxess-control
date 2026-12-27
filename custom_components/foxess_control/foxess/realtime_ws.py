@@ -682,10 +682,8 @@ class FoxESSRealtimeWS:
 
     def _handover_retry_delay(self, failures: int) -> float:
         """Delay before the next handover attempt after *failures* in a row."""
-        return min(
-            self.HANDOVER_RETRY_BACKOFF * 2 ** max(failures - 1, 0),
-            self.HANDOVER_RETRY_BACKOFF_MAX,
-        )
+        delay: float = self.HANDOVER_RETRY_BACKOFF * 2.0 ** max(failures - 1, 0)
+        return min(delay, self.HANDOVER_RETRY_BACKOFF_MAX)
 
     async def _handover_once(self) -> bool:
         """Open a second socket and swap to it on its first accepted frame.
