@@ -6,6 +6,7 @@ Subclasses :class:`SmartBatteryDomainData` with FoxESS-specific fields
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -155,6 +156,7 @@ class FoxESSControlData(SmartBatteryDomainData):
 
     # WebSocket real-time data
     realtime_ws: FoxESSRealtimeWS | None = None
+    ws_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     web_session: FoxESSWebSession | None = None
     plant_id: str | None = None
     ws_mode: str = ""

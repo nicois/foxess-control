@@ -1140,6 +1140,17 @@ async def _maybe_start_realtime_ws(hass: HomeAssistant) -> None:
             _LOGGER.debug("WS: gate now False with WS running — tearing down")
             await _stop_realtime_ws(hass)
         return
+    # One start at a time.  A connection is only recorded once it is up, so
+    # two concurrent callers would each open one and the first would be
+    # orphaned: never stopped, and streaming after its session ended.
+    async with _dd(hass).ws_lock:
+        # Asked again: the session may have ended while we waited.
+        if _should_start_realtime_ws(hass):
+            await _connect_realtime_ws(hass)
+
+
+async def _connect_realtime_ws(hass: HomeAssistant) -> None:
+    """Open the WebSocket unless one is running.  Caller holds ``ws_lock``."""
     dd = _dd(hass)
     ws_ref = dd.realtime_ws
     if ws_ref is not None and ws_ref.is_active:
@@ -1252,8 +1263,9 @@ async def _stop_realtime_ws(hass: HomeAssistant) -> None:
     if DOMAIN not in hass.data:
         return
     dd = _dd(hass)
-    ws: FoxESSRealtimeWS | None = dd.realtime_ws
-    dd.realtime_ws = None
+    async with dd.ws_lock:  # wait out a start still in flight
+        ws: FoxESSRealtimeWS | None = dd.realtime_ws
+        dd.realtime_ws = None
     if ws is None:
         return
 
