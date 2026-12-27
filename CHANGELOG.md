@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **A second live-data connection is no longer left running.** When two parts of the integration started the WebSocket at the same moment, it opened two and remembered one. The two took the cloud's stream from each other, reconnecting every 30 seconds or so, and the forgotten one kept streaming after the session ended, so the data source went back to `ws`.
+
 ## 1.0.23-beta.5
 
 ### Fixed
