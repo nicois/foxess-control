@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
-from custom_components.foxess_control.const import POLLED_VARIABLES
+from custom_components.foxess_control.const import DOMAIN, POLLED_VARIABLES
 from custom_components.foxess_control.coordinator import FoxESSDataCoordinator
 from custom_components.foxess_control.domain_data import (
     FoxESSControlData,
@@ -1346,3 +1346,34 @@ class TestBmsCompoundIdRediscovery:
             "Re-discovery should be throttled — second attempt within "
             "backoff window should not call async_discover_battery_id again"
         )
+
+
+class TestBmsFetchLeavesRestPollAlone:
+    @pytest.mark.asyncio
+    async def test_bms_result_does_not_restart_the_rest_poll_timer(self) -> None:
+        """Issue #50: ``async_set_updated_data`` puts the next REST poll back.
+
+        The BMS fetch and the REST poll both default to 300 s, so while the
+        WebSocket was streaming each fetch could postpone the poll again.
+        """
+        coord = _make_coordinator()
+        coord.data = {"SoC": 48.0}
+        coord.hass.data = {DOMAIN: MagicMock()}  # type: ignore[assignment]
+        coord._bms_last_fetch = 0.0
+        tasks: list[Any] = []
+        coord.hass.async_create_task = lambda coro, **_kw: tasks.append(coro)  # type: ignore[assignment,method-assign]
+
+        async def _fetch(data: dict[str, Any]) -> None:
+            data["bmsBatteryTemperature"] = 15.7
+
+        with (
+            patch.object(coord, "_fetch_bms_temperature", _fetch),
+            patch.object(coord, "async_set_updated_data") as reset_timer,
+            patch.object(coord, "async_update_listeners") as listeners,
+        ):
+            coord._maybe_schedule_bms_fetch()
+            await tasks[0]
+
+        reset_timer.assert_not_called()
+        listeners.assert_called_once()
+        assert coord.data["bmsBatteryTemperature"] == 15.7
