@@ -3,7 +3,9 @@
 ## Unreleased
 
 ### Fixed
-- **The login token and plant ID no longer appear in logs or diagnostics downloads (issue #8).** When the live-data WebSocket was refused, the error quoted the whole connection address, including your session token and plant ID. It was written to the Home Assistant log and to the diagnostics file. The address is now cut before the `?`, and `plant_id` is masked in diagnostics. If you have already shared a log or diagnostics file with this error in it, edit those values out.
+- **Accounts with more than one plant get live data from the right inverter (issue #51, PR #54, thanks @zappoo).** The integration subscribed to whichever plant FoxESS listed first. It now picks the plant that contains your inverter's serial number. If none does, it stays on 5-minute polling rather than show another site's data.
+- **Work mode updates when a session starts and when a scheduled window opens (issue #22, PR #57, thanks @zappoo).** It used to wait for the next 5-minute poll.
+- **A refused live-data connection no longer writes your login token and plant ID to logs or diagnostics downloads (issue #8).** When the live-data WebSocket was refused, the error quoted the whole connection address, including your session token and plant ID. It was written to the Home Assistant log and to the diagnostics file. The address is now cut before the `?`, and `plant_id` is masked in diagnostics. If you have already shared a log or diagnostics file with this error in it, edit those values out.
 - **Grid import is no longer reported as export while an EV charges (issue #36, PR #44, thanks @cpurn).** With an EV charger on the house side of the inverter, the live data could swap direction: grid consumption showed 0 and the import was counted as feed-in. The direction now comes from the signed flow flag in the live data when there is one, then from the power balance including the charger, then from what earlier readings showed.
 - **The Min SoC slider in the options can be saved again (PR #56, thanks @zappoo).** It sends `10.0`, and the form only accepted whole numbers written as `10`.
 

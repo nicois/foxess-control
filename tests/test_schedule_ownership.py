@@ -332,3 +332,18 @@ def test_unowned_groups_are_listed_in_a_repair(monkeypatch: pytest.MonkeyPatch) 
     assert placeholders == {"groups": "- ForceCharge 02:00-05:00"}
     report_unowned_groups(MagicMock(), [])
     registry.async_delete_issue.assert_called_once()
+
+
+def test_an_empty_schedule_reply_does_not_forget_our_groups(
+    foxess_sim: Any, inv: Inverter
+) -> None:
+    """FoxESS sometimes answers ``null``; that says nothing about our groups."""
+    ours = _group(DISCHARGE, 16, 19)
+    _start(inv, ours, DISCHARGE)
+    assert inv.ledger.owns(ours)
+
+    inv.ledger.now = lambda: datetime.datetime(2026, 12, 25, 2, 0)
+    foxess_sim.fault("null_schedule", count=1)
+    assert inv.get_schedule()["groups"] == []
+
+    assert inv.ledger.owns(ours)
