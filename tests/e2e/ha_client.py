@@ -19,8 +19,10 @@ _log = logging.getLogger("e2e.timing")
 FATAL_FOR_ACTIVE = frozenset({"error"})
 
 
-# Re-added by every reload, so its ``last_changed`` marks one.
-_READY_ENTITY = "sensor.foxess_battery_soc"
+# Re-added by every reload, and otherwise unchanging while no session runs,
+# so a new ``last_changed`` marks a reload.  A measurement would not do: it
+# changes on its own.
+_READY_ENTITY = "sensor.foxess_smart_operations"
 
 
 class HAClient:
