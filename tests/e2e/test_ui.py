@@ -2116,15 +2116,26 @@ class TestControlCardStaleness:
         _robust_reload(page, settle_ms=3000)
         assert _find_card(page, "foxess-control-card")
 
+        _wait_for_card_hass(page, "foxess-control-card")
+
+        # Hold the disconnect.  HA hands the card a new, connected ``hass``
+        # on every state change, so setting it once can be undone before
+        # the banner is read.
         _safe_evaluate(
             page,
             "() => {"
             + _FIND_CONTROL_CARD
             + """
             const card = findCard(document);
-            if (card && card._hass) {
-                card.hass = {...card._hass, connected: false};
-            }
+            const proto = Object.getPrototypeOf(card);
+            const real = Object.getOwnPropertyDescriptor(proto, 'hass');
+            Object.defineProperty(card, 'hass', {
+                configurable: true,
+                set(h) { real.set.call(this, {...h, connected: false}); },
+            });
+            card.hass = card._hass;
+            // An ordinary update from HA must not bring the card back.
+            card.hass = {...card._hass, connected: true};
             }""",
         )
 
@@ -2158,6 +2169,7 @@ class TestControlCardStaleness:
             + """
             const card = findCard(document);
             if (card && card._hass) {
+                delete card.hass;  // drop the hold; HA's updates apply again
                 card.hass = {...card._hass, connected: true};
             }
             }""",
