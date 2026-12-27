@@ -965,7 +965,10 @@ class FoxESSDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if temp is not None and self.data is not None:
                     merged = dict(self.data)
                     merged["bmsBatteryTemperature"] = temp
-                    self.async_set_updated_data(merged)
+                    # In place, as for WebSocket frames: async_set_updated_data
+                    # would put the next REST poll back (issue #50).
+                    self.data = merged
+                    self.async_update_listeners()
             finally:
                 self._bms_fetch_in_flight = False
 
