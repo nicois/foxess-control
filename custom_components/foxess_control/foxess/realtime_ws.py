@@ -297,7 +297,12 @@ def map_ws_to_coordinator(
         # ``load`` once the cloud has split it out (a few seconds after it
         # starts); while it is being split it is partly in both, but
         # load + charger stays equal to the true consumption.
-        charger_kw = _to_kw(_parse_power(node.get("charger", {}).get("power")))
+        charger = node.get("charger")
+        charger_kw = (
+            _to_kw(_parse_power(charger.get("power")))
+            if isinstance(charger, dict)
+            else None
+        )
         net: float | None = None
         if data.get("pvPower") is not None and data.get("loadsPower") is not None:
             net = (

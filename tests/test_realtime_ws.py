@@ -969,6 +969,24 @@ class TestGridDirectionFlagOptional:
         assert data["gridConsumptionPower"] == 0.0
 
 
+@pytest.mark.parametrize("charger", [None, "--", [], {"power": None}])
+def test_malformed_charger_node_does_not_lose_the_frame(charger: Any) -> None:
+    """An exception here would end the listen loop, and with it live data."""
+    data = map_ws_to_coordinator(
+        {
+            "result": {
+                "node": {
+                    "solar": {"power": {"value": "0"}},
+                    "load": {"power": {"value": "500"}},
+                    "grid": {"power": {"value": "500"}, "gridStatus": "2"},
+                    "charger": charger,
+                }
+            }
+        }
+    )
+    assert data["gridConsumptionPower"] == pytest.approx(0.5)
+
+
 class TestGridDirectionTracker:
     """Direction must survive unmeasured load/generation (no flag in frame)."""
 
