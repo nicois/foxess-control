@@ -159,3 +159,151 @@ def test_get_plant_id_single_simulator_plant(foxess_sim: SimulatorHandle) -> Non
     """The simulator account has one plant; its station id is unchanged."""
     inv = _make_inv(foxess_sim)
     assert inv.get_plant_id() == "sim-plant-001"
+
+
+def test_active_work_mode_follows_the_clock() -> None:
+    """A 12:00 ForceCharge window is active at 12:00 and not at 11:59."""
+    from datetime import datetime
+
+    from custom_components.foxess_control.foxess.inverter import (
+        WorkMode,
+        active_work_mode,
+    )
+
+    groups = [
+        {
+            "enable": 1,
+            "startHour": 0,
+            "startMinute": 0,
+            "endHour": 12,
+            "endMinute": 0,
+            "workMode": "SelfUse",
+        },
+        {
+            "enable": 1,
+            "startHour": 12,
+            "startMinute": 0,
+            "endHour": 14,
+            "endMinute": 0,
+            "workMode": "ForceCharge",
+        },
+    ]
+    assert active_work_mode(groups, datetime(2026, 11, 30, 11, 59)) == WorkMode.SELF_USE
+    assert (
+        active_work_mode(groups, datetime(2026, 11, 30, 12, 0)) == WorkMode.FORCE_CHARGE
+    )
+    assert active_work_mode(groups, datetime(2026, 11, 30, 14, 0)) is None
+
+
+def test_active_work_mode_wraps_midnight() -> None:
+    from datetime import datetime
+
+    from custom_components.foxess_control.foxess.inverter import (
+        WorkMode,
+        active_work_mode,
+    )
+
+    groups = [
+        {
+            "enable": 1,
+            "startHour": 22,
+            "startMinute": 0,
+            "endHour": 6,
+            "endMinute": 0,
+            "workMode": "ForceDischarge",
+        }
+    ]
+    assert (
+        active_work_mode(groups, datetime(2026, 11, 30, 23, 15))
+        == WorkMode.FORCE_DISCHARGE
+    )
+    assert (
+        active_work_mode(groups, datetime(2026, 11, 30, 5, 59))
+        == WorkMode.FORCE_DISCHARGE
+    )
+    assert active_work_mode(groups, datetime(2026, 11, 30, 6, 0)) is None
+
+
+def test_work_mode_at_uses_cached_schedule_without_another_fetch(
+    foxess_sim: SimulatorHandle,
+) -> None:
+    """Minute updates must not call the scheduler again."""
+    from datetime import datetime
+
+    inv = _make_inv(foxess_sim)
+    inv.force_charge(target_soc=80)
+    first = inv.get_current_mode(datetime(2026, 11, 30, 12, 0))
+    assert first == "ForceCharge"
+    inv.client.post = lambda *_a, **_k: (_ for _ in ()).throw(  # type: ignore[method-assign]
+        AssertionError("scheduler must not be fetched again")
+    )
+    assert inv.work_mode_at(datetime(2026, 11, 30, 12, 30)) == "ForceCharge"
+
+
+def test_schedule_write_updates_cache_without_another_read(
+    foxess_sim: SimulatorHandle,
+) -> None:
+    """A write must replace the cached groups the minute refresh uses.
+
+    Cancelling a session rewrites the schedule. If the cache still holds
+    the previous ForceCharge groups, the next minute tick puts ForceCharge
+    back on the sensor until the next REST poll.
+    """
+    from datetime import datetime
+
+    inv = _make_inv(foxess_sim)
+    inv.force_charge(target_soc=80)
+    assert inv.get_current_mode(datetime(2026, 11, 30, 12, 0)) == "ForceCharge"
+
+    inv.self_use()
+    inv.client.post = lambda *_a, **_k: (_ for _ in ()).throw(  # type: ignore[method-assign]
+        AssertionError("scheduler must not be fetched after the write")
+    )
+    assert inv.work_mode_at(datetime(2026, 11, 30, 12, 30)) == "SelfUse"
+
+
+def test_schedule_write_populates_cache_before_any_read(
+    foxess_sim: SimulatorHandle,
+) -> None:
+    """Starting a session must cache the written groups immediately.
+
+    The work-mode sensor should not wait for the next scheduler read
+    (issue #22).
+    """
+    from datetime import datetime
+
+    inv = _make_inv(foxess_sim)
+    inv.force_charge(target_soc=80)
+    inv.client.post = lambda *_a, **_k: (_ for _ in ()).throw(  # type: ignore[method-assign]
+        AssertionError("scheduler must not be fetched after the write")
+    )
+    assert inv.work_mode_at(datetime(2026, 11, 30, 12, 0)) == "ForceCharge"
+
+
+def test_failed_schedule_write_leaves_cache_unchanged(
+    foxess_sim: SimulatorHandle,
+) -> None:
+    """A refused write must not pretend the inverter accepted new groups."""
+    from datetime import datetime
+
+    from custom_components.foxess_control.foxess.client import FoxESSApiError
+
+    inv = _make_inv(foxess_sim)
+    inv.force_charge(target_soc=80)
+    assert inv.get_current_mode(datetime(2026, 11, 30, 12, 0)) == "ForceCharge"
+
+    original_post = inv.client.post
+
+    def _refuse_schedule_write(path: str, body: dict[str, Any] | None = None) -> Any:
+        if path.endswith("/scheduler/enable"):
+            raise FoxESSApiError(40257, "refused")
+        return original_post(path, body)
+
+    inv.client.post = _refuse_schedule_write  # type: ignore[method-assign]
+    with pytest.raises(FoxESSApiError, match="40257"):
+        inv.self_use()
+
+    inv.client.post = lambda *_a, **_k: (_ for _ in ()).throw(  # type: ignore[method-assign]
+        AssertionError("scheduler must not be fetched to inspect the cache")
+    )
+    assert inv.work_mode_at(datetime(2026, 11, 30, 12, 30)) == "ForceCharge"

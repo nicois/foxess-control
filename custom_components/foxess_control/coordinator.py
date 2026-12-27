@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 from homeassistant.core import callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
-from homeassistant.helpers.event import async_call_later
+from homeassistant.helpers.event import async_call_later, async_track_time_change
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
@@ -150,6 +150,16 @@ class FoxESSDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._soc_interpolated: float | None = None
         self._soc_last_reported: float | None = None
         self._soc_last_bat_kw: float = 0.0  # net: positive=charging
+        # Re-evaluate the cached schedule every minute. Work mode is not in
+        # the WebSocket frames and otherwise updates only on the REST poll
+        # (default 5 min), so a window that opens at 12:00 stayed stale
+        # until the next poll.
+        self._work_mode_unsub: Callable[[], None] | None = async_track_time_change(
+            hass, self._on_work_mode_minute, second=0
+        )
+        register_write = getattr(inverter, "set_on_schedule_written", None)
+        if callable(register_write):
+            register_write(self._handle_schedule_written)
         # Periodic SoC extrapolation between REST polls
         self._soc_interp_cancel: Callable[[], None] | None = None
 
@@ -368,6 +378,7 @@ class FoxESSDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except Exception:
             _LOGGER.debug("Failed to fetch work mode, skipping", exc_info=True)
             data["_work_mode"] = None
+            self.inverter.clear_schedule_cache()
 
         return data
 
@@ -721,6 +732,63 @@ class FoxESSDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._soc_interp_cancel = async_call_later(
             self.hass, self._SOC_EXTRAP_INTERVAL, _tick
         )
+
+    @callback
+    def _apply_cached_work_mode(self, now: datetime.datetime | None = None) -> None:
+        """Set ``_work_mode`` from the inverter's cached schedule. No API call."""
+        if self.data is None:
+            return
+        when = now if now is not None else dt_util.now()
+        mode = self.inverter.work_mode_at(when)
+        value = mode.value if mode is not None else None
+        if self.data.get("_work_mode") == value:
+            return
+        merged = dict(self.data)
+        merged["_work_mode"] = value
+        self.data = merged
+        self.async_update_listeners()
+
+    def _handle_schedule_written(self) -> None:
+        """Publish the just-written schedule's mode onto coordinator data.
+
+        Schedule writes run in the executor, so hop back to the event loop
+        before touching coordinator listeners.
+        """
+        try:
+            running_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            running_loop = None
+        hass_loop = getattr(self.hass, "loop", None)
+        if (
+            running_loop is None
+            and isinstance(hass_loop, asyncio.AbstractEventLoop)
+            and hass_loop.is_running()
+        ):
+            hass_loop.call_soon_threadsafe(self._apply_cached_work_mode)
+            return
+        self._apply_cached_work_mode()
+
+    @callback
+    def _on_work_mode_minute(self, now: datetime.datetime) -> None:
+        """Apply the cached schedule to ``_work_mode`` at each minute.
+
+        Does not call the scheduler API. The cache is filled by the REST
+        poll and by successful schedule writes; this only notices that the
+        clock has entered a different group. WebSocket frames do not carry
+        work mode.
+        """
+        self._apply_cached_work_mode(now)
+
+    async def async_shutdown(self) -> None:
+        """Stop the minute work-mode listener, then the coordinator."""
+        unsub = getattr(self, "_work_mode_unsub", None)
+        if unsub is not None:
+            unsub()
+            self._work_mode_unsub = None
+        register_write = getattr(self.inverter, "set_on_schedule_written", None)
+        if callable(register_write):
+            register_write(None)
+        await super().async_shutdown()
 
     def inject_realtime_data(self, ws_data: dict[str, Any]) -> None:
         """Merge WebSocket real-time data into the current coordinator data.
