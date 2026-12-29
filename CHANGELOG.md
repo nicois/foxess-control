@@ -1,56 +1,31 @@
 # Changelog
 
-## 1.0.23-beta.8
+## 1.0.23
 
-beta.7 was not published: cancelling a session in entity mode failed.
+Consolidates the 1.0.23-beta.2 … beta.8 pre-releases (beta.1 and beta.7 were not published). Headline: schedules you make in the FoxESS app are left alone, discharge stays above the house load, Self Use keeps your Min SoC on grid, live data comes from the right inverter and the right grid direction, the regular data poll keeps running while live data stalls, and a window already over today means tomorrow.
 
 ### Fixed
 - **Live-data reconnects no longer stop the regular data poll (issue #50).** Each time the WebSocket reconnected, the 5-minute poll timer started again. When the cloud's stream kept stalling, the WebSocket reconnected more often than every 5 minutes, so the integration stopped polling. A session could then run for an hour on an old battery level while the card showed "Inverter data stale".
 - **"Not applying schedule changes" no longer appears after a window ends (issue #26).** After a timed `backup` or `feedin`, or once a session's group reached its end time, the inverter went back to Self Use as it should. The integration still expected the old mode and raised the repair on every poll. It now stops expecting a mode once its group has ended, and clears the repair.
 - **`clear_overrides` removes the "Smart charge can't reach target SoC" repair (issue #65).** The repair used to stay until the next smart charge started.
 - **A window that is already over for today means tomorrow (issue #61).** At 20:00, a smart charge from 02:00 to 06:00 used to start at once, as if the window were earlier today. It now starts at 02:00 tomorrow, and the card shows "tomorrow" next to the window. This applies to every action with a start time. A window that has started but not ended still starts at once.
-
-## 1.0.23-beta.6
-
-### Fixed
 - **A second live-data connection is no longer left running.** When two parts of the integration started the WebSocket at the same moment, it opened two and remembered one. The two took the cloud's stream from each other, reconnecting every 30 seconds or so, and the forgotten one kept streaming after the session ended, so the data source went back to `ws`.
-
-## 1.0.23-beta.5
-
-### Fixed
 - **Reading the battery temperature no longer postpones the regular data poll (issue #50).** With web credentials set, each temperature reading restarted the 5-minute timer, so while live data was streaming the full poll could be put off again and again.
 - **Accounts with more than one plant get live data from the right inverter (issue #51, PR #54, thanks @zappoo).** The integration subscribed to whichever plant FoxESS listed first. It now picks the plant that contains your inverter's serial number. If none does, it stays on 5-minute polling rather than show another site's data.
 - **Work mode updates when a session starts and when a scheduled window opens (issue #22, PR #57, thanks @zappoo).** It used to wait for the next 5-minute poll.
 - **A refused live-data connection no longer writes your login token and plant ID to logs or diagnostics downloads (issue #8).** When the live-data WebSocket was refused, the error quoted the whole connection address, including your session token and plant ID. It was written to the Home Assistant log and to the diagnostics file. The address is now cut before the `?`, and `plant_id` is masked in diagnostics. If you have already shared a log or diagnostics file with this error in it, edit those values out.
 - **Grid import is no longer reported as export while an EV charges (issue #36, PR #44, thanks @cpurn).** With an EV charger on the house side of the inverter, the live data could swap direction: grid consumption showed 0 and the import was counted as feed-in. The direction now comes from the signed flow flag in the live data when there is one, then from the power balance including the charger, then from what earlier readings showed.
 - **The Min SoC slider in the options can be saved again (PR #56, thanks @zappoo).** It sends `10.0`, and the form only accepted whole numbers written as `10`.
-
-## 1.0.23-beta.4
-
-### Fixed
 - **Schedules you make in the FoxESS app are no longer deleted or switched on (issues #47, #31).** The integration used to recognise its own schedule groups by work mode alone. So starting Home Assistant deleted any ForceCharge, ForceDischarge or Feed-in group made in the app; a smart session deleted your other groups of its mode; and groups you had switched off were switched back on. It now records each group it writes, and replaces or removes only those. A group FoxESS switched off because its window had passed is still written back on, so daily schedules keep repeating; one you switched off stays off. `clear_overrides` still removes everything it did before.
 - **Discharge no longer drops below the house load when the load is high (issue #48).** Discharge power is kept at 1.5 × the peak house load to avoid importing. When that came to more than the maximum power, it was ignored instead of capped, so with `power: 5000` and a 3.5 kW load, discharge fell to about 1.6 kW and the rest came from the grid. It now runs at the maximum power.
-
-### Changed
-- **A window that overlaps your own group of the same mode is now a conflict.** It used to replace your group silently. The action now fails with the same error as for other modes, unless you set `replace_conflicts`. This applies to groups that are switched off too.
-- **A new repair lists override groups the integration has no record of making.** If they are yours, ignore it. If not, they may be left over from an earlier version, which kept no record, and will repeat daily until you delete them. The group of a session that is running during the upgrade is recognised.
-
-## 1.0.23-beta.3
-
-### Fixed
 - **Self Use keeps your Min SoC on grid after a smart session (issue #59).** When a smart charge or discharge ended and no other schedule group was left, the integration wrote an all-day Self Use group whose `minSocOnGrid` was 11 % instead of the configured **Min SoC on Grid** (15 % in the report). The FoxESS API requires `minSocOnGrid <= fdSoc`, and the Self Use group was written with `fdSoc` at the API minimum of 11, so the floor was clamped down to it and the battery discharged to 11 % overnight. `fdSoc` has no effect in Self Use, so it is now raised to the floor instead. Self Use groups that are re-written while another group is changed keep their floor the same way. Force charge and force discharge are unchanged. If you use **Release the inverter when idle**, the Min SoC it captured may be 11 %: once a session has ended with this fix, turn the option off and on to capture your floor again.
-
-## 1.0.23-beta.2
-
-Includes everything tagged as 1.0.23-beta.1, which was not published because CI failed on it (formatting only).
-
-### Fixed
 - **A forced charge that reaches its target stays finished (issue #32).** A `force_charge` that reached 100 % went back to self-use as it should. But when the battery then dropped to 99 % it restarted ForceCharge for the rest of the window, flipping between the two near full. Reaching the target now finishes a forced charge for its window, as the FoxESS app's own force-charge window does. Paced `smart_charge` sessions still resume if the battery drops below the target before their window ends.
 - **No false "Inverter is not applying schedule changes" after `clear_overrides` (issue #32).** Calling `clear_overrides` while a session was running (for example from an automation at the end of a window) ended the session before its own cleanup ran, and `clear_overrides` didn't tell the work-mode check that the override had been removed on purpose. The check kept expecting ForceCharge, logged `schedule_not_applied` on every poll once the inverter was back in SelfUse, and raised the repair. `clear_overrides` now records each mode it removes, like the session's own cleanup does.
 - **No more "Smart charge can't reach target SoC" for a forced charge (issue #32).** It was raised near the end of a forced charge at 99 % with minutes left. A forced charge already charges at full power for its whole window, so there is nothing to change; the warning and its repair are now only raised for paced `smart_charge` sessions.
 
 ### Changed
-- Release workflow: **the release gate also accepts CI runs from a pull request on the tagged commit.** No user-visible change. Main rejects merge commits, so a stable release is pushed from a linear rebase of `develop` whose commits differ from `develop`'s; only that branch's pull request has run CI on them.
+- **A window that overlaps your own group of the same mode is now a conflict.** It used to replace your group silently. The action now fails with the same error as for other modes, unless you set `replace_conflicts`. This applies to groups that are switched off too.
+- **A new repair lists override groups the integration has no record of making.** If they are yours, ignore it. If not, they may be left over from an earlier version, which kept no record, and will repeat daily until you delete them. The group of a session that is running during the upgrade is recognised.
 
 ## 1.0.22
 
