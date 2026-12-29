@@ -8,10 +8,13 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from homeassistant.helpers.update_coordinator import UpdateFailed
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from custom_components.foxess_control.const import DOMAIN, POLLED_VARIABLES
-from custom_components.foxess_control.coordinator import FoxESSDataCoordinator
+from custom_components.foxess_control.coordinator import (
+    FoxESSDataCoordinator,
+    patch_data,
+)
 from custom_components.foxess_control.domain_data import (
     FoxESSControlData,
     FoxESSEntryData,
@@ -1396,8 +1399,23 @@ class TestPatchDataLeavesRestPollAlone:
             patch.object(coord, "async_set_updated_data") as reset_timer,
             patch.object(coord, "async_update_listeners") as listeners,
         ):
-            coord.patch_data({"_data_source": "api"})
+            patch_data(coord, {"_data_source": "api"})
 
         reset_timer.assert_not_called()
         listeners.assert_called_once()
         assert coord.data == {"SoC": 48.0, "_data_source": "api"}
+
+    def test_patch_works_on_every_backend_coordinator(self) -> None:
+        """The session-cancel hook calls it for entity and local mode too.
+
+        beta.7 made it a cloud-coordinator method, so cancelling a session
+        in entity mode raised AttributeError (E2E TestEntityMode, 500s).
+        """
+        coord = MagicMock(spec=DataUpdateCoordinator)
+        coord.data = {"_work_mode": "ForceCharge"}
+
+        patch_data(coord, {"_work_mode": None})
+
+        assert coord.data == {"_work_mode": None}
+        coord.async_update_listeners.assert_called_once()
+        coord.async_set_updated_data.assert_not_called()

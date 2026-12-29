@@ -80,6 +80,23 @@ def get_coordinator_soc(hass: HomeAssistant) -> float | None:
     return _get_coordinator_soc(hass, DOMAIN)
 
 
+def patch_data(
+    coordinator: DataUpdateCoordinator[dict[str, Any]], changes: dict[str, Any]
+) -> None:
+    """Change some fields and notify listeners, keeping the poll schedule.
+
+    Works for every backend's coordinator.  ``async_set_updated_data`` would
+    reschedule the next poll, so a caller that runs more often than the poll
+    interval (a WebSocket reconnecting every ~30 s) would stop REST polling
+    altogether (#50).
+    """
+    if coordinator.data is None:
+        return
+    coordinator.data = {**coordinator.data, **changes}
+    coordinator.last_update_success = True
+    coordinator.async_update_listeners()
+
+
 class FoxESSDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Fetch real-time variables from the FoxESS Cloud API."""
 
@@ -789,18 +806,6 @@ class FoxESSDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if callable(register_write):
             register_write(None)
         await super().async_shutdown()
-
-    def patch_data(self, changes: dict[str, Any]) -> None:
-        """Change some fields and notify listeners, keeping the poll schedule.
-
-        ``async_set_updated_data`` would reschedule the next REST poll, so a
-        caller that runs more often than the poll interval (a WebSocket
-        reconnecting every ~30 s) would stop REST polling altogether (#50).
-        """
-        if self.data is None:
-            return
-        self.data = {**self.data, **changes}
-        self.async_update_listeners()
 
     def inject_realtime_data(self, ws_data: dict[str, Any]) -> None:
         """Merge WebSocket real-time data into the current coordinator data.

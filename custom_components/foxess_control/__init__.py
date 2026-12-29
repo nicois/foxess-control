@@ -160,6 +160,7 @@ from .coordinator import (
     FoxESSEntityCoordinator,
     FoxESSLocalCoordinator,
     get_coordinator_soc,  # noqa: F401 — re-exported for tests
+    patch_data,
 )
 from .foxess import FoxESSClient, FoxESSRealtimeWS, FoxESSWebSession, Inverter, WorkMode
 from .foxess_adapter import (
@@ -1199,7 +1200,7 @@ async def _connect_realtime_ws(hass: HomeAssistant) -> None:
         # Don't pop _realtime_ws here — the WS object may be
         # reconnecting.  _maybe_start_realtime_ws checks is_active
         # and _stop_realtime_ws handles the final cleanup.
-        coordinator.patch_data({"_data_source": "api"})
+        patch_data(coordinator, {"_data_source": "api"})
 
     _sim = os.environ.get("FOXESS_SIMULATOR_URL")
     _ws_url = _sim.replace("http://", "ws://") + "/dew/v0/wsmaitian" if _sim else None
@@ -1314,7 +1315,7 @@ async def _stop_realtime_ws(hass: HomeAssistant) -> None:
             and coord.data is not None
             and coord.data.get("_data_source") == "ws"
         ):
-            coord.patch_data({"_data_source": "api"})
+            patch_data(coord, {"_data_source": "api"})
 
 
 def _trigger_discharge_listener(hass: HomeAssistant) -> None:
@@ -1404,7 +1405,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         coordinator = entry_data.coordinator
         if coordinator is not None and coordinator.data is not None:
             old = coordinator.data.get("_work_mode")
-            coordinator.patch_data({"_work_mode": None})
+            patch_data(coordinator, {"_work_mode": None})
             if old:
                 _LOGGER.info("Cleared work mode %s (session ended)", old)
         return ws_stop
