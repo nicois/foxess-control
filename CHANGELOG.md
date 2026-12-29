@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.24-beta.1
 
 ### Fixed
 - **The battery taper model no longer learns your own pacing as battery limits (found in the issue #50 diagnostics).** Each minute of a smart session compared the battery's power with the inverter's maximum. So a 2 kW paced discharge on a 10.5 kW inverter was learned as "the battery only manages 19 % at this charge level", and every paced minute counted towards a "cold battery" limit. The model now learns only when the battery delivers less than it was asked for, after allowing for solar and the export limit. Because the old profile mostly holds pacing, it is discarded once on upgrade (a warning in the log says so) and relearned. Until it has relearned, charge and discharge times, deferred starts and the forecast assume no taper.
