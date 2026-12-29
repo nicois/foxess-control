@@ -9,7 +9,7 @@ Common issues and how to diagnose them. For each problem, work through the check
 1. **Is battery capacity configured?** Check Options > Battery Capacity. The algorithms need this to calculate power. A value of 0 or blank prevents sessions from starting.
 2. **Is SoC already at the target?** A charge session won't start if the battery is already at or above the target SoC. A discharge session won't start if SoC is at or below min SoC.
 3. **Is the time window valid?** Windows must not cross midnight (e.g. 23:00–01:00 is invalid). Use two separate sessions for overnight windows.
-4. **Is there a schedule conflict?** In cloud mode, if the inverter has a non-managed work mode (e.g. Backup) in its schedule, the integration refuses to modify it. Check the HA Repairs panel for an "unmanaged work mode" issue.
+4. **Is there a schedule conflict?** In cloud mode, if the inverter's schedule has a work mode the integration doesn't manage (e.g. `PeakShaving`), it refuses to modify the schedule; check the HA Repairs panel for an "unmanaged work mode" issue. It also refuses a new window that overlaps a group you made in the FoxESS app.
 5. **Is the integration loaded?** Check Settings > Devices & Services > FoxESS Control. If it shows as "not loaded", check the HA logs for setup errors.
 
 ## Grid import during discharge
@@ -38,8 +38,16 @@ Common issues and how to diagnose them. For each problem, work through the check
 1. **Check the Repairs panel:** Go to Settings > System > Repairs. Session aborts create a repair issue with the reason (e.g. "repeated errors", "unmanaged work mode").
 2. **Consecutive API errors:** After 3 consecutive failures communicating with the inverter API, the session opens a circuit breaker (holding position). If the API doesn't recover within 5 more ticks, the session aborts and reverts to self-use. Check HA logs for "transient error" or "circuit breaker" messages.
 3. **SoC unavailable:** If the battery SoC sensor is unavailable for 3 consecutive checks (~15 minutes), the session aborts. This usually indicates a communication problem with the inverter.
-4. **Unmanaged work mode detected:** If someone changes the inverter work mode externally (e.g. via the FoxESS app) to a mode the integration doesn't manage (e.g. Backup), the session aborts to avoid conflicts.
+4. **Unmanaged work mode detected:** If someone changes the inverter work mode externally (e.g. via the FoxESS app) to a mode the integration doesn't manage (e.g. `PeakShaving`), the session aborts to avoid conflicts.
 5. **End-of-discharge guard:** Discharge sessions suspend ~10 minutes before the window end if the paced power would drop below household consumption. This prevents grid import at the tail of the session.
+
+## "Schedule groups not made by this integration"
+
+The Repairs panel lists override groups that FoxESS Control has no record of writing. It leaves them alone. If you made them in the FoxESS app, ignore the notice. If not, they may be left over from a version before 1.0.23: they repeat every day, so delete them in the app or call `foxess_control.clear_overrides`, which removes **all** groups, including your own.
+
+## Accounts with more than one plant
+
+Live (WebSocket) data is taken from the plant that contains the configured inverter's serial number. If none does, the integration stays on 5-minute polling. Only the first configured inverter can be controlled.
 
 ## Stale data / data not updating
 
@@ -72,6 +80,6 @@ If the checks above don't resolve the issue, **download a diagnostics file befor
 1. Go to **Settings > Devices & Services > FoxESS Control** and click **"Download Diagnostics"**.
 2. Attach the downloaded file to your GitHub issue.
 
-The file includes a **`recent_errors`** buffer (the last 30 structured operational errors, captured automatically — you do *not* need to enable debug logging first) and an **`environment`** section: integration version, resolved cloud host, WebSocket mode and connection state, battery-discovery status, and inverter model. These are the facts most reports otherwise have to be asked for. All secrets (API keys, passwords, serials, the battery compound id) are redacted from the file, so it is safe to attach to a public issue.
+The file includes a **`recent_errors`** buffer (the last 30 structured operational errors, captured automatically — you do *not* need to enable debug logging first) and an **`environment`** section: integration version, resolved cloud host, WebSocket mode and connection state, battery-discovery status, and inverter model. These are the facts most reports otherwise have to be asked for. All secrets (API keys, passwords, serials, plant id, the battery compound id) are redacted from the file, so it is safe to attach to a public issue. Before 1.0.23-beta.5, a refused WebSocket connection could put your session token and plant ID into the log and this file: edit them out if you share an older one.
 
 For live/transient problems that the snapshot might miss, you can additionally enable the rolling debug-log sensor (`input_boolean.foxess_control_debug_log`) and share recent entries from `sensor.foxess_debug_log`.

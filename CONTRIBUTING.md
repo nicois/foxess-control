@@ -14,6 +14,8 @@ pip install -e '.[dev]'
 pre-commit install
 ```
 
+Use Python 3.13, as CI does. On 3.15 the mypy hook environment fails to build, semgrep segfaults and the E2E simulator does not start. If your system Python is newer, create `.venv` with 3.13, run `.venv/bin/python -m pre_commit install`, and put `.venv/bin` first on `PATH` for E2E.
+
 ## Running Tests
 
 ```bash

@@ -903,6 +903,7 @@ wide overnight window can use 5 / 60.
 - Force charge/discharge actions write a time-windowed override to the inverter's scheduler via the FoxESS Cloud API. Outside scheduled windows, the inverter defaults to self-use mode.
 - Each action only replaces the override of the same mode **that this integration made**. Schedules you made in the FoxESS app are kept, as are overrides of other modes, even if their time window has already passed today — this allows standing daily schedules (e.g. a free-electricity charge window) to coexist with evening discharge overrides.
 - If the new window would overlap with one of those, the action aborts with an error to prevent conflicts.
+- At startup, override groups the integration has no record of writing are kept and listed in a Repairs notice.
 - When a smart action ends (SoC target reached, time window expired), it removes **only the group it made** from the schedule. For example, a smart discharge ending does not remove a standing `ForceCharge` window. If no groups remain after removal, the schedule reverts to self-use.
 - Smart sessions are persisted to Home Assistant's `.storage` directory. If HA restarts during an active session, it is automatically resumed if still within its time window, or cleaned up (schedule groups removed) if expired. Sessions from a previous day are discarded.
 - The API client throttles requests (minimum 5 seconds between calls) and retries with exponential backoff on rate limits.
@@ -926,6 +927,7 @@ Smart sessions are designed to survive transient failures:
 
 ## Known limitations
 
+- **One inverter**: actions control only the first configured inverter, and session state is shared between entries. Disable a second entry.
 - **Minimum SoC behaviour is unintuitive**: When the battery reaches the minimum SoC during force discharge or feed-in, the inverter's behaviour may not match expectations. Smart actions work around this by setting `fdSoc` to an extreme value (100% for charge, 11% for discharge) so the inverter never triggers its own threshold — HA monitors SoC and stops the action at the user's configured target. For plain `force_charge`/`force_discharge`, consider using an automation to cancel the override before the battery reaches the minimum SoC level.
 
 - **Schedule race condition** (cloud mode only): Force charge/discharge actions read the current schedule, modify it, then write it back. If the schedule is changed between the read and write (e.g. via the FoxESS app), those changes will be overwritten. Enable debug logging for `foxess_control` to see before/after state if schedules change unexpectedly. Entity mode does not have this issue.

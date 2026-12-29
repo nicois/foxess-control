@@ -512,6 +512,17 @@ unchanged (C-021/C-039 preserved).
   through.
 **Traces**: C-004, C-006, C-021, C-035, C-039; D-010, D-061.
 
+### D-073: One WebSocket start at a time
+**Decision**: Starting the WebSocket holds `ws_lock` and re-checks
+`_should_start_realtime_ws` once it has it; stopping waits on the same lock.
+**Context**: A connection is recorded only once it is up, so two concurrent
+callers each opened one. The orphan and the recorded socket took the cloud's
+stream from each other, and the orphan outlived the session.
+**Priority served**: P-005 (Operational transparency)
+**Trades against**: none
+**Classification**: other
+**Traces**: C-020, C-025; `tests/test_init.py::TestRealtimeWsStartIsSerialised`
+
 ## Key Behaviours
 
 - WebSocket requires web portal credentials (username + MD5(password)),
