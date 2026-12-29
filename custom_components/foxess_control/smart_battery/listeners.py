@@ -54,6 +54,7 @@ from .session import (
     session_data_from_charge_state,
     session_data_from_discharge_state,
 )
+from .taper import MIN_REQUESTED_W
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -578,6 +579,32 @@ TEMP_STABILITY_SECONDS = 600  # 10 minutes
 TEMP_DEFICIT_THRESHOLD = 0.95  # actual must be < 95% of requested
 
 
+def _discharge_taper_request_w(
+    hass: HomeAssistant, domain: str, cur_state: dict[str, Any]
+) -> float | None:
+    """Battery discharge this tick would deliver if the BMS did not limit it.
+
+    The inverter's output is ``fdPwr``, or the export limit plus the house
+    load when that is lower; DC solar supplies part of it, so the battery
+    is asked for the rest.  ``None`` when an input is missing: the tick
+    can then bound the BMS limit but not measure it (D-011).
+    """
+    pv_kw = _get_coordinator_value(hass, domain, "pvPower")
+    if pv_kw is None:
+        return None
+    output_w = float(cur_state["last_power_w"])
+    if _has_export_limit_entity(hass, domain):
+        export_w = cur_state.get("last_export_limit_written_w")
+    else:
+        export_w = _get_grid_export_limit(hass, domain) or None
+    if export_w is not None:
+        loads_kw = _get_coordinator_value(hass, domain, "loadsPower")
+        if loads_kw is None:
+            return None
+        output_w = min(output_w, float(export_w) + loads_kw * 1000)
+    return output_w - pv_kw * 1000
+
+
 def _record_taper_observation(
     hass: HomeAssistant,
     domain: str,
@@ -586,20 +613,26 @@ def _record_taper_observation(
     soc: float,
     coordinator_var: str,
     record_fn_name: str,
+    *,
+    request_w: float | None,
     save_every: int,
     interval_seconds: int,
 ) -> None:
-    """Record a taper observation if conditions are met.
+    """Record what this tick shows about the BMS limit (D-011).
 
-    Shared between charge and discharge listeners.
+    Shared between charge and discharge listeners.  *request_w* is the
+    battery power the tick asked for, after everything except the BMS
+    that limits it; ``None`` when that is unknown.
 
-    *interval_seconds* is the listener tick interval (300 for charge,
-    60 for discharge).  Temperature-based taper recording requires the
-    actual power to stay below ``TEMP_DEFICIT_THRESHOLD`` of the
-    requested power for ``TEMP_STABILITY_SECONDS`` consecutive seconds
-    before a temperature observation is recorded.
+    A shortfall (actual below ``TEMP_DEFICIT_THRESHOLD`` of the request)
+    is the BMS limiting: ``actual / max_power_w`` is recorded.  A met
+    request only shows the limit is at least that, so it lifts a lower
+    bin and creates none, except at full power where it measures "no
+    taper".  Temperature taper needs a shortfall sustained for
+    ``TEMP_STABILITY_SECONDS``; *interval_seconds* is the tick interval
+    (300 for charge, 60 for discharge).
     """
-    if taper is None or cur_state.get("last_power_w", 0) < 500:
+    if taper is None or cur_state.get("last_power_w", 0) < MIN_REQUESTED_W:
         cur_state["taper_deficit_streak"] = 0
         return
     actual_kw = _get_coordinator_value(hass, domain, coordinator_var)
@@ -608,28 +641,34 @@ def _record_taper_observation(
         return
 
     actual_w = actual_kw * 1000
-    # Use max_power_w (inverter maximum) as the denominator, not
-    # last_power_w (paced request).  The taper ratio represents "what
-    # fraction of maximum power does the BMS actually accept at this
-    # SoC", not "what fraction of the paced request was delivered".
-    # When pacing reduces last_power_w below the BMS limit, using it
-    # as the denominator yields actual/paced > 1.0, clamped to 1.0,
-    # hiding the taper entirely.
+    # The ratio is against the inverter maximum: "what fraction of
+    # maximum does the BMS accept at this SoC".
     max_power_w = cur_state.get("max_power_w", cur_state["last_power_w"])
-
-    # Always record SoC-based taper (existing behavior, no stability gate)
-    getattr(taper, record_fn_name)(soc, max_power_w, actual_w)
-    emit_event(
-        _LOGGER,
-        TAPER_UPDATE,
-        kind=record_fn_name,
-        soc=soc,
-        requested_w=max_power_w,
-        actual_w=actual_w,
+    shortfall = (
+        request_w is not None
+        and request_w >= MIN_REQUESTED_W
+        and actual_w < request_w * TEMP_DEFICIT_THRESHOLD
+    )
+    full_power = (
+        request_w is not None and request_w >= max_power_w * TEMP_DEFICIT_THRESHOLD
     )
 
-    # Temperature recording: require sustained deficit for TEMP_STABILITY_SECONDS
-    if actual_w < max_power_w * TEMP_DEFICIT_THRESHOLD:
+    if shortfall or full_power:
+        getattr(taper, record_fn_name)(soc, max_power_w, actual_w)
+        emit_event(
+            _LOGGER,
+            TAPER_UPDATE,
+            kind=record_fn_name,
+            soc=soc,
+            requested_w=request_w,
+            max_power_w=max_power_w,
+            actual_w=actual_w,
+        )
+    else:
+        floor_fn = record_fn_name.replace("record_", "raise_") + "_floor"
+        getattr(taper, floor_fn)(soc, max_power_w, actual_w)
+
+    if shortfall:
         cur_state["taper_deficit_streak"] = cur_state.get("taper_deficit_streak", 0) + 1
     else:
         cur_state["taper_deficit_streak"] = 0
@@ -909,6 +948,7 @@ def setup_smart_charge_listeners(
                 cur_soc,
                 "batChargePower",
                 "record_charge",
+                request_w=cur_state["last_power_w"],
                 save_every=3,
                 interval_seconds=SMART_CHARGE_ADJUST_SECONDS,
             )
@@ -2020,6 +2060,7 @@ def setup_smart_discharge_listeners(
                 soc_value,
                 "batDischargePower",
                 "record_discharge",
+                request_w=_discharge_taper_request_w(hass, domain, cur_state),
                 save_every=5,
                 interval_seconds=SMART_DISCHARGE_CHECK_SECONDS,
             )

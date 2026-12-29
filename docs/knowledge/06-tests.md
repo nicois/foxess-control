@@ -235,9 +235,11 @@ charge/discharge scenarios through containerised HA + simulator
 
 | Test | Verifies | Constraint |
 |---|---|---|
-| `TestTaperObservation::test_records_ratio_using_max_power_denominator` | max_power_w denominator (not paced) | C-014 |
-| `TestTaperObservation::test_full_power_charge_records_correct_ratio` | Correct ratio at full power | C-014 |
-| `TestTaperObservation::test_temp_recording_uses_max_power_denominator` | Temperature factor uses max_power_w | C-014 |
+| `TestMetRequestIsNotTaper` (5) | A met paced request creates no bin and no temperature streak; it only raises a lower bin to `actual / max` | C-014 |
+| `TestShortfallIsTaper` (4) | A shortfall records `actual / max_power_w`; a met full-power request records "no taper"; a sustained shortfall records temperature | C-014 |
+| `TestDischargeRequestExcludesOtherLimits` (4) | Solar, a configured export limit and the export actuator are not taper; missing inputs only raise bounds | C-014 |
+| `TestQualityGates` (2) | D-012 gates unchanged | C-014 |
+| `test_taper.py::TestSerialization::test_profile_learned_by_the_old_rule_is_discarded` | Version-1 profiles are discarded on load | C-014 |
 
 ## Schedule Merging (FoxESS API)
 

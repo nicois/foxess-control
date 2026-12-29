@@ -1425,13 +1425,21 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             stored = await store.async_load() or {}
             raw_taper = stored.get("taper_profile")
             profile = (
-                _TaperProfile.from_dict(raw_taper) if raw_taper else _TaperProfile()
+                _TaperProfile.from_stored(raw_taper) if raw_taper else _TaperProfile()
             )
-            if raw_taper and not profile.is_plausible():
-                _LOGGER.warning(
-                    "Taper profile has implausible ratios (likely corrupted "
-                    "by a sensor unit mismatch); resetting to empty"
+            reset_reason = None
+            if raw_taper and _TaperProfile.is_outdated(raw_taper):
+                reset_reason = (
+                    "was learned by an earlier rule that counted paced "
+                    "power as battery taper (issue #50)"
                 )
+            elif raw_taper and not profile.is_plausible():
+                reset_reason = (
+                    "has implausible ratios (likely corrupted by a sensor "
+                    "unit mismatch)"
+                )
+            if reset_reason is not None:
+                _LOGGER.warning("Taper profile %s; resetting to empty", reset_reason)
                 profile = _TaperProfile()
                 stored.pop("taper_profile", None)
                 await store.async_save(stored)

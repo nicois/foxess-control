@@ -2,7 +2,7 @@
 project: FoxESS Control
 level: 4
 feature: Adaptive BMS Taper Model
-last_verified: 2026-04-24
+last_verified: 2026-12-30
 traces_up: [../02-constraints.md, ../03-architecture.md]
 traces_down: [../05-coverage.md, ../06-tests.md]
 ---
@@ -24,6 +24,13 @@ The denominator is the inverter's maximum power (`max_power_w`), not
 the paced request (`last_power_w`). This ensures the ratio represents
 "what fraction of maximum does the BMS accept at this SoC" rather than
 "what fraction of the paced request was delivered".
+A tick is an observation only when it is evidence of the BMS limit: the
+battery delivered less than 95 % of the battery power the tick asked for
+(after solar and the export limit, `_discharge_taper_request_w`), or a
+full-power request was met. A met paced request only bounds the limit
+from below: it raises an existing lower bin to `actual / max` and creates
+none. Profiles carry `version: 2`; older ones are discarded on load.
+See `docs/control/smart-charge-contract.md` §5.2a.
 **Context**: At SoC > 90%, the BMS may accept only 60-80% of maximum
 charge power. At SoC < 15%, discharge is similarly limited. Without
 this knowledge, time estimates are wrong. Using the paced request as
@@ -44,6 +51,9 @@ responsiveness vs noise.
 - Paced request as denominator (original approach): rejected because
   it yields actual/paced > 1.0 at low paced power, clamped to 1.0,
   making taper invisible when pacing is active
+- Every tick as an observation against max (1.0.11–1.0.23): rejected
+  because a met paced request was learned as taper — a 2 kW discharge on
+  a 10.5 kW inverter recorded 19 % (issue #50 diagnostics)
 **Traces**: C-014;
 `tests/test_taper.py::TestRecordCharge`
 
@@ -129,8 +139,8 @@ corrupt the temperature profile with false positives.
 BMS curtailment (which is sustained). The 95% threshold provides noise
 margin. The streak-counter approach works with both the 5-minute charge
 and 1-minute discharge polling intervals (2 and 10 ticks respectively).
-SoC-based taper recording continues unconditionally — only temperature
-recording is gated.
+SoC-based recording is gated by the shortfall rule (D-011), not by
+duration — only temperature recording needs the 10-minute streak.
 **Priority served**: P-003 (Meet the user's energy target)
 **Trades against**: none
 **Classification**: pacing

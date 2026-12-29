@@ -275,6 +275,18 @@ class TestSerialization:
         tp = TaperProfile.from_dict(data)
         assert tp.charge[50].ratio == MAX_RATIO
 
+    def test_stored_profile_round_trips(self) -> None:
+        tp = TaperProfile()
+        tp.charge[90] = TaperBin(ratio=0.7, count=5)
+        assert TaperProfile.from_stored(tp.to_dict()).charge[90].count == 5
+
+    def test_profile_learned_by_the_old_rule_is_discarded(self) -> None:
+        """Profiles stored before the shortfall rule hold paced ticks as taper."""
+        data = {"charge": {"90": [0.4, 30]}, "discharge": {"50": [0.19, 200]}}
+        tp = TaperProfile.from_stored(data)
+        assert tp.charge == {}
+        assert tp.discharge == {}
+
     def test_serialized_keys_are_strings(self) -> None:
         """HA Store uses JSON which requires string keys."""
         tp = TaperProfile()
