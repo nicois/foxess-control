@@ -1377,3 +1377,27 @@ class TestBmsFetchLeavesRestPollAlone:
         reset_timer.assert_not_called()
         listeners.assert_called_once()
         assert coord.data["bmsBatteryTemperature"] == 15.7
+
+
+class TestPatchDataLeavesRestPollAlone:
+    def test_patch_does_not_restart_the_rest_poll_timer(self) -> None:
+        """Issue #50: every WebSocket reconnect put the next REST poll back.
+
+        The disconnect callback marked the data source "api" through
+        ``async_set_updated_data``, which reschedules the poll.  While the
+        cloud's stream kept stalling, the WebSocket reconnected more often
+        than the 300 s poll interval and REST never polled: the session ran
+        on an hour-old SoC.
+        """
+        coord = _make_coordinator()
+        coord.data = {"SoC": 48.0, "_data_source": "ws"}
+
+        with (
+            patch.object(coord, "async_set_updated_data") as reset_timer,
+            patch.object(coord, "async_update_listeners") as listeners,
+        ):
+            coord.patch_data({"_data_source": "api"})
+
+        reset_timer.assert_not_called()
+        listeners.assert_called_once()
+        assert coord.data == {"SoC": 48.0, "_data_source": "api"}
