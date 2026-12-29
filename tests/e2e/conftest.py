@@ -36,6 +36,7 @@ from weakref import WeakKeyDictionary
 import pytest
 import requests
 
+from ._window import wait_clear_of_utc_midnight
 from .ha_client import HAClient, HAEventStream
 
 _log = logging.getLogger("e2e.timing")
@@ -1111,6 +1112,17 @@ def _stale_containers_reclaimed() -> None:
     ``container_is_reclaimable``), so a concurrent run is untouched.
     """
     reclaim_stale_containers()
+
+
+@pytest.fixture(autouse=True)
+def _clear_of_utc_midnight() -> None:
+    """Wait out UTC midnight before the simulator is set up.
+
+    Autouse fixtures run before the function-scoped simulator and HA
+    fixtures, so a test never configures the simulator and then sleeps
+    in ``tight_window`` while the simulated battery drains.
+    """
+    wait_clear_of_utc_midnight()
 
 
 @pytest.fixture

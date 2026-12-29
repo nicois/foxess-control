@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from ._window import tight_window
 from .conftest import set_inverter_state
 from .ha_client import FATAL_FOR_ACTIVE, HAEventStream
 
@@ -25,78 +26,6 @@ if TYPE_CHECKING:
     from .ha_client import HAClient
 
 pytestmark = pytest.mark.slow
-
-
-def _tight_window(minutes: int = 30) -> tuple[str, str]:
-    """Return a tight window starting ~2 min before now (UTC).
-
-    Avoids midnight crossings (C-009): start and end are minute-of-day
-    strings, so the inverter schedule must end on the same calendar day
-    it starts.  C-031 also requires that the returned window has enough
-    remaining duration *after* ``now`` for the test's longest
-    ``wait_for_state`` call to succeed before the schedule's ``end``
-    fires ``_on_timer_expire`` and cancels the session — otherwise the
-    sensor reverts to 'idle' mid-test.
-
-    When ``now`` is too close to midnight to fit ``minutes`` of window
-    AND have at least ``minutes - 2`` minutes remaining after ``now``,
-    we sleep until 00:00:05 of the next UTC day before computing the
-    window.  The sleep can last up to ``minutes - 2`` minutes (28 for the
-    usual 30-minute window); the E2E job timeouts in ``.github/workflows``
-    allow for it.  This is the only realistic way to satisfy both
-    invariants simultaneously — the FoxESS API rejects midnight-crossing
-    schedules so we cannot return tomorrow's date for ``end``.
-
-    Reproduces CI run 26006442121 (2026-05-17 23:58 UTC, 16/20 shards
-    failed) — the previous implementation clamped ``end_min`` to 23:59
-    without checking remaining time, so calling ``_tight_window(10)``
-    at ``now=23:58:58`` returned ``("23:49:00", "23:59:00")`` and the
-    schedule's ``_on_timer_expire`` fired ~2 seconds after the service
-    call, cancelling every session before any wait_for_state could see
-    the discharging/charging transition.
-    """
-    now = datetime.datetime.now(tz=datetime.UTC)
-    now_min = now.hour * 60 + now.minute
-
-    # Required remaining minutes after ``now``.  The helper documents a
-    # 2-minute backshift on ``start`` so up to 2 minutes of the
-    # requested ``minutes`` is consumed by the backshift; the rest must
-    # remain *after* ``now`` for the test's wait_for_state to succeed
-    # before _on_timer_expire fires.  With clamping at 23:59 the
-    # remaining minutes after ``now`` could fall to zero — the bug we
-    # are fixing.
-    min_remaining = max(1, minutes - 2)
-
-    # If clamping at 23:59 would leave us with less than ``min_remaining``
-    # minutes after ``now``, sleep into the new UTC day and recompute.
-    # The check ``now_min + min_remaining > 23*60 + 59`` is equivalent
-    # to "less than min_remaining minutes left until 23:59"; we add
-    # the seconds part so the bound is inclusive of the second-precision
-    # remainder of the current minute.
-    last_min = 23 * 60 + 59
-    if now_min + min_remaining > last_min:
-        seconds_until_midnight = ((23 - now.hour) * 3600 + (59 - now.minute) * 60) + (
-            60 - now.second
-        )
-        # Add a 5-second safety margin so the post-sleep ``now`` is
-        # firmly inside the new day even if the system clock is
-        # adjusted slightly during the sleep.
-        time.sleep(seconds_until_midnight + 5)
-        now = datetime.datetime.now(tz=datetime.UTC)
-        now_min = now.hour * 60 + now.minute
-
-    start_min = max(0, now_min - 2)
-    end_min = start_min + minutes
-    if end_min > last_min:
-        # Defence-in-depth: shouldn't trigger after the sleep above,
-        # but keep the original clamp for any minutes value that would
-        # exceed 23:59 even from a 00:00 start (e.g. minutes=24*60+1).
-        end_min = last_min
-        start_min = max(0, end_min - minutes)
-    return (
-        f"{start_min // 60:02d}:{start_min % 60:02d}:00",
-        f"{end_min // 60:02d}:{end_min % 60:02d}:00",
-    )
 
 
 def _wait_for_positive_attr(
@@ -132,7 +61,7 @@ class TestSmartDischarge:
             load_kw=0.5,
         )
 
-        start, end = _tight_window(10)
+        start, end = tight_window(10)
         ha_e2e.call_service(
             "foxess_control",
             "smart_discharge",
@@ -164,7 +93,7 @@ class TestSmartDischarge:
             load_kw=0.5,
         )
 
-        start, end = _tight_window(10)
+        start, end = tight_window(10)
         ha_e2e.call_service(
             "foxess_control",
             "smart_discharge",
@@ -225,7 +154,7 @@ class TestSmartDischarge:
         # Reload so a fresh Inverter re-reads device detail + declared ranges.
         ha_e2e.reload_integration()
 
-        start, end = _tight_window(10)
+        start, end = tight_window(10)
         ha_e2e.call_service(
             "foxess_control",
             "smart_discharge",
@@ -274,7 +203,7 @@ class TestSmartCharge:
             load_kw=0.3,
         )
 
-        start, end = _tight_window(10)
+        start, end = tight_window(10)
         ha_e2e.call_service(
             "foxess_control",
             "smart_charge",
@@ -343,7 +272,7 @@ class TestScheduleReconciliation:
         # charging, so the session does NOT defer: it writes FORCE_CHARGE at
         # session start and records the commanded mode right away.  (A
         # deferred start would delay intent recording past the window.)
-        start, end = _tight_window(10)
+        start, end = tight_window(10)
         ha_e2e.call_service(
             "foxess_control",
             "smart_charge",
@@ -390,7 +319,7 @@ class TestFeedinPacing:
             79,
             timeout_s=90,
         )
-        start, end = _tight_window(30)
+        start, end = tight_window(30)
         ha_e2e.call_service(
             "foxess_control",
             "smart_discharge",
@@ -469,7 +398,7 @@ class TestSchedulerHandback:
         # the integration has not been writing to it.
         ha_e2e.set_options(scheduler_handback=True)
 
-        start, end = _tight_window(30)
+        start, end = tight_window(30)
         ha_e2e.call_service(
             "foxess_control",
             "smart_discharge",
@@ -525,7 +454,7 @@ class TestSchedulerHandback:
 
         # The regression Task 1 built _ensure_scheduler_enabled for: a
         # session written after the switch went off must still fire.
-        start2, end2 = _tight_window(30)
+        start2, end2 = tight_window(30)
         ha_e2e.call_service(
             "foxess_control",
             "smart_discharge",
@@ -567,7 +496,7 @@ class TestSchedulerHandback:
             min_soc_on_grid=17, work_mode_direct="Feedin", soc=80, load_kw=0.5
         )
 
-        start, end = _tight_window(30)
+        start, end = tight_window(30)
         ha_e2e.call_service(
             "foxess_control",
             "smart_discharge",
@@ -642,7 +571,7 @@ class TestSchedulerHandback:
         ha_e2e.set_options(scheduler_handback=True)
         ha_e2e.set_options(scheduler_handback=False)
 
-        start, end = _tight_window(30)
+        start, end = tight_window(30)
         ha_e2e.call_service(
             "foxess_control",
             "smart_discharge",
@@ -732,7 +661,7 @@ class TestSchedulerHandback:
         ha_e2e.set_options(scheduler_handback=True)
         foxess_sim.set(scheduler_set_supported=False)
 
-        start, end = _tight_window(30)
+        start, end = tight_window(30)
         ha_e2e.call_service(
             "foxess_control",
             "smart_discharge",
@@ -791,7 +720,7 @@ class TestFaultInjection:
         ha_e2e.set_options(ws_mode="smart_sessions")
         foxess_sim.set(soc=80, solar_kw=0, load_kw=0.5)
 
-        start, end = _tight_window(10)
+        start, end = tight_window(10)
         ha_e2e.call_service(
             "foxess_control",
             "smart_discharge",
@@ -881,7 +810,7 @@ class TestDataSource:
         ha_e2e.set_options(ws_mode="smart_sessions")
 
         foxess_sim.set(soc=80, solar_kw=0, load_kw=0.5)
-        start, end = _tight_window(10)
+        start, end = tight_window(10)
         ha_e2e.call_service(
             "foxess_control",
             "smart_discharge",
@@ -960,7 +889,7 @@ class TestDataSource:
 
         # --- Session 1 ---
         foxess_sim.set(soc=80, solar_kw=0, load_kw=0.5)
-        start, end = _tight_window(10)
+        start, end = tight_window(10)
         ha_e2e.call_service(
             "foxess_control",
             "smart_discharge",
@@ -991,7 +920,7 @@ class TestDataSource:
         # matching the production scenario where the user cancelled
         # and started a new session.
         foxess_sim.set(soc=75, solar_kw=0, load_kw=0.5)
-        start2, end2 = _tight_window(10)
+        start2, end2 = tight_window(10)
         ha_e2e.call_service(
             "foxess_control",
             "smart_discharge",
@@ -1049,7 +978,7 @@ class TestDataSource:
             timeout_s=90,
         )
 
-        start, end = _tight_window(10)
+        start, end = tight_window(10)
         ha_e2e.call_service(
             "foxess_control",
             "smart_discharge",
@@ -1097,7 +1026,7 @@ class TestDataSource:
         ha_e2e.set_options(ws_mode="smart_sessions")
 
         foxess_sim.set(soc=80, solar_kw=0, load_kw=0.5)
-        start, end = _tight_window(10)
+        start, end = tight_window(10)
         ha_e2e.call_service(
             "foxess_control",
             "smart_discharge",
@@ -1138,7 +1067,7 @@ class TestDataSource:
         ha_e2e.set_options(ws_mode="smart_sessions")
         foxess_sim.set(soc=80, solar_kw=0, load_kw=0.5)
 
-        start, end = _tight_window(10)
+        start, end = tight_window(10)
         ha_e2e.call_service(
             "foxess_control",
             "smart_discharge",
@@ -1202,7 +1131,7 @@ class TestDataSource:
         ha_e2e.set_options(ws_mode="smart_sessions")
         foxess_sim.set(soc=80, solar_kw=0, load_kw=0.5)
 
-        start, end = _tight_window(10)
+        start, end = tight_window(10)
         ha_e2e.call_service(
             "foxess_control",
             "smart_discharge",
@@ -1565,7 +1494,7 @@ class TestEntityMode:
             load_kw=0.5,
         )
 
-        start, end = _tight_window(10)
+        start, end = tight_window(10)
         ha_e2e.call_service(
             "foxess_control",
             "smart_discharge",
@@ -1605,7 +1534,7 @@ class TestEntityMode:
             load_kw=0.5,
         )
 
-        start, end = _tight_window(10)
+        start, end = tight_window(10)
         ha_e2e.call_service(
             "foxess_control",
             "smart_discharge",
@@ -1663,7 +1592,7 @@ class TestEntityMode:
             grid_export_limit=5000,
         )
 
-        start, end = _tight_window(10)
+        start, end = tight_window(10)
         ha_e2e.call_service(
             "foxess_control",
             "smart_discharge",
@@ -1705,7 +1634,7 @@ class TestEntityMode:
             load_kw=0.5,
         )
 
-        start, end = _tight_window(10)
+        start, end = tight_window(10)
         ha_e2e.call_service(
             "foxess_control",
             "smart_discharge",
@@ -1753,7 +1682,7 @@ class TestEntityMode:
             load_kw=0.3,
         )
 
-        start, end = _tight_window(5)
+        start, end = tight_window(5)
         ha_e2e.call_service(
             "foxess_control",
             "smart_charge",
@@ -1807,7 +1736,7 @@ class TestEntityMode:
             load_kw=0.5,
         )
 
-        start, end = _tight_window(15)
+        start, end = tight_window(15)
         ha_e2e.call_service(
             "foxess_control",
             "smart_discharge",
@@ -1852,7 +1781,7 @@ class TestReloadRecovery:
         """Active discharge session resumes after reload with power > 0."""
         set_inverter_state(connection_mode, foxess_sim, ha_e2e, soc=80, load_kw=0.5)
 
-        start, end = _tight_window(15)
+        start, end = tight_window(15)
         ha_e2e.call_service(
             "foxess_control",
             "smart_discharge",
@@ -1891,7 +1820,7 @@ class TestReloadRecovery:
         """Active charge session resumes after reload."""
         set_inverter_state(connection_mode, foxess_sim, ha_e2e, soc=30, load_kw=0.5)
 
-        start, end = _tight_window(15)
+        start, end = tight_window(15)
         ha_e2e.call_service(
             "foxess_control",
             "smart_charge",
@@ -1927,7 +1856,7 @@ class TestReloadRecovery:
         ha_e2e.set_options(ws_mode="smart_sessions")
         foxess_sim.set(soc=80, solar_kw=0, load_kw=0.5)
 
-        start, end = _tight_window(15)
+        start, end = tight_window(15)
         ha_e2e.call_service(
             "foxess_control",
             "smart_discharge",
@@ -1975,7 +1904,7 @@ class TestReloadRecovery:
         ha_e2e.set_options(ws_mode="smart_sessions")
         foxess_sim.set(soc=30, solar_kw=0, load_kw=0.5)
 
-        start, end = _tight_window(15)
+        start, end = tight_window(15)
         ha_e2e.call_service(
             "foxess_control",
             "smart_charge",
@@ -2041,7 +1970,7 @@ class TestReloadRecovery:
         """No phantom session after reload when window already expired."""
         set_inverter_state(connection_mode, foxess_sim, ha_e2e, soc=80, load_kw=0.5)
 
-        start, end_str = _tight_window(4)
+        start, end_str = tight_window(4)
 
         ha_e2e.call_service(
             "foxess_control",
@@ -2126,7 +2055,7 @@ class TestReloadRecovery:
             pytest.skip("Entity-mode-specific test")
         set_inverter_state(connection_mode, foxess_sim, ha_e2e, soc=80, load_kw=0.5)
 
-        start, end = _tight_window(15)
+        start, end = tight_window(15)
         ha_e2e.call_service(
             "foxess_control",
             "smart_discharge",
@@ -2170,7 +2099,7 @@ class TestFaultRecovery:
         assert foxess_sim is not None
         foxess_sim.set(soc=80, solar_kw=0, load_kw=0.5)
 
-        start, end = _tight_window(30)
+        start, end = tight_window(30)
         ha_e2e.call_service(
             "foxess_control",
             "smart_discharge",
@@ -2222,7 +2151,7 @@ class TestFaultRecovery:
         assert foxess_sim is not None
         foxess_sim.set(soc=80, solar_kw=0, load_kw=0.5)
 
-        start, end = _tight_window(15)
+        start, end = tight_window(15)
         ha_e2e.call_service(
             "foxess_control",
             "smart_discharge",
@@ -2268,7 +2197,7 @@ class TestFaultRecovery:
         ha_e2e.set_options(ws_mode="smart_sessions")
         foxess_sim.set(soc=80, solar_kw=0, load_kw=0.5)
 
-        start, end = _tight_window(15)
+        start, end = tight_window(15)
         ha_e2e.call_service(
             "foxess_control",
             "smart_discharge",
@@ -2309,7 +2238,7 @@ class TestFaultRecovery:
         ha_e2e.set_options(ws_mode="smart_sessions")
         foxess_sim.set(soc=80, solar_kw=0, load_kw=0.5)
 
-        start, end = _tight_window(15)
+        start, end = tight_window(15)
         ha_e2e.call_service(
             "foxess_control",
             "smart_discharge",
@@ -2363,7 +2292,7 @@ class TestFaultRecovery:
         assert foxess_sim is not None
         foxess_sim.set(soc=80, solar_kw=0, load_kw=0.5)
 
-        start, end = _tight_window(15)
+        start, end = tight_window(15)
         ha_e2e.call_service(
             "foxess_control",
             "smart_discharge",
