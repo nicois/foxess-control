@@ -335,7 +335,7 @@ def _register_services(hass: HomeAssistant) -> None:
                 force,
             )
             await hass.async_add_executor_job(inverter.set_schedule, groups, group)
-            _record_commanded_mode(hass, WorkMode.BACKUP)
+            _record_commanded_mode(hass, WorkMode.BACKUP, start=start, until=end)
 
     async def handle_feedin(call: ServiceCall) -> None:
         duration: datetime.timedelta = call.data["duration"]
@@ -378,7 +378,7 @@ def _register_services(hass: HomeAssistant) -> None:
                 force,
             )
             await hass.async_add_executor_job(inverter.set_schedule, groups, group)
-            _record_commanded_mode(hass, WorkMode.FEEDIN)
+            _record_commanded_mode(hass, WorkMode.FEEDIN, start=start, until=end)
 
     async def _do_smart_discharge(
         *,
@@ -504,7 +504,9 @@ def _register_services(hass: HomeAssistant) -> None:
                     replace_conflicts,
                 )
                 await hass.async_add_executor_job(inverter.set_schedule, groups, group)
-                _record_commanded_mode(hass, WorkMode.FORCE_DISCHARGE)
+                _record_commanded_mode(
+                    hass, WorkMode.FORCE_DISCHARGE, start=start, until=end
+                )
 
         conditions = [
             f"window ends at {end.strftime('%H:%M')}",
@@ -786,7 +788,9 @@ def _register_services(hass: HomeAssistant) -> None:
                     initial_groups,
                     group,
                 )
-                _record_commanded_mode(hass, WorkMode.FORCE_CHARGE)
+                _record_commanded_mode(
+                    hass, WorkMode.FORCE_CHARGE, start=start, until=end
+                )
 
         min_power_change = _cfg(hass).min_power_change
 

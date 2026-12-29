@@ -185,6 +185,9 @@ class FoxESSControlData(SmartBatteryDomainData):
     commanded_work_mode: str | None = None
     commanded_work_mode_at: str | None = None
     commanded_kind: str | None = None
+    # End of the group behind an "apply" (ISO 8601); afterwards the
+    # inverter is expected to leave the mode (issue #26).
+    commanded_until: str | None = None
 
     # Live inverter schedule captured by the startup reconcile, for the
     # diagnostics download (issue #11).  Snapshot is the groups as fetched;

@@ -412,3 +412,82 @@ class TestReconcileRunsOnEventLoop:
             assert _issues(), "Reconciling on the event loop must create the Repair"
         finally:
             await hass.async_stop()
+
+
+class TestCommandedModeExpiresWithItsGroup:
+    """Issue #26: the group we wrote ends, and the inverter rightly goes back
+    to self-use.  That is not "not applying schedule changes"."""
+
+    @pytest.mark.asyncio
+    async def test_self_use_after_the_group_end_is_not_a_conflict(
+        self, reconcile_hass: HomeAssistant
+    ) -> None:
+        hass = reconcile_hass
+        now = datetime.datetime.now(datetime.UTC)
+        with patch(
+            "custom_components.foxess_control.foxess_adapter.dt_util.utcnow",
+            return_value=now - datetime.timedelta(minutes=70),
+        ):
+            _record_commanded_mode(
+                hass, WorkMode.BACKUP, until=now - datetime.timedelta(minutes=5)
+            )
+
+        reconcile_work_mode(hass, DOMAIN, "SelfUse", datetime.timedelta(seconds=300))
+
+        assert not _issues(hass)
+        assert _dd(hass).commanded_work_mode is None
+
+    @pytest.mark.asyncio
+    async def test_group_end_clears_an_issue_raised_before_it(
+        self, reconcile_hass: HomeAssistant
+    ) -> None:
+        hass = reconcile_hass
+        now = datetime.datetime.now(datetime.UTC)
+        _set_commanded(hass, "Backup", now - datetime.timedelta(minutes=70))
+        reconcile_work_mode(hass, DOMAIN, "SelfUse", datetime.timedelta(seconds=300))
+        assert _issues(hass), "pre-condition: conflict raised the issue"
+
+        _dd(hass).commanded_until = (now - datetime.timedelta(minutes=1)).isoformat()
+        reconcile_work_mode(hass, DOMAIN, "SelfUse", datetime.timedelta(seconds=300))
+
+        assert not _issues(hass)
+
+    @pytest.mark.asyncio
+    async def test_conflict_before_the_group_end_still_raises(
+        self, reconcile_hass: HomeAssistant
+    ) -> None:
+        hass = reconcile_hass
+        now = datetime.datetime.now(datetime.UTC)
+        with patch(
+            "custom_components.foxess_control.foxess_adapter.dt_util.utcnow",
+            return_value=now - datetime.timedelta(minutes=10),
+        ):
+            _record_commanded_mode(
+                hass, WorkMode.BACKUP, until=now + datetime.timedelta(minutes=30)
+            )
+
+        reconcile_work_mode(hass, DOMAIN, "SelfUse", datetime.timedelta(seconds=300))
+
+        assert _issues(hass)
+
+    @pytest.mark.asyncio
+    async def test_self_use_before_a_later_group_starts_is_not_a_conflict(
+        self, reconcile_hass: HomeAssistant
+    ) -> None:
+        """Issue #61: a group for tomorrow morning is written tonight."""
+        hass = reconcile_hass
+        now = datetime.datetime.now(datetime.UTC)
+        with patch(
+            "custom_components.foxess_control.foxess_adapter.dt_util.utcnow",
+            return_value=now - datetime.timedelta(minutes=30),
+        ):
+            _record_commanded_mode(
+                hass,
+                WorkMode.FORCE_CHARGE,
+                start=now + datetime.timedelta(hours=6),
+                until=now + datetime.timedelta(hours=10),
+            )
+
+        reconcile_work_mode(hass, DOMAIN, "SelfUse", datetime.timedelta(seconds=300))
+
+        assert not _issues(hass)
