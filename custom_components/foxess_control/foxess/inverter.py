@@ -102,6 +102,47 @@ def _parse_real_time(result: Any) -> dict[str, Any]:
     return {}
 
 
+_PLANT_LIST = "/op/v0/plant/list"
+_DEVICE_LIST = "/op/v0/device/list"
+_DEVICE_DETAIL = "/op/v0/device/detail"
+_PLANT_DETAIL = "/op/v0/plant/detail"
+_PAGE_SIZE = 10
+_MAX_PAGES = 50
+_STATION_KEYS = ("stationID", "stationId", "plantId", "plantID")
+
+
+def _dict_rows(value: Any) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, dict)]
+
+
+def _page_rows(result: Any) -> tuple[list[dict[str, Any]], int | None]:
+    """Return ``(rows, total)`` from a paginated Open API result."""
+    if not isinstance(result, dict):
+        return [], None
+    total = result.get("total")
+    return _dict_rows(result.get("data")), total if isinstance(total, int) else None
+
+
+def _serial_equal(candidate: object, serial: str) -> bool:
+    return (
+        isinstance(candidate, str)
+        and candidate.strip().upper() == serial.strip().upper()
+    )
+
+
+def _station_id(record: dict[str, Any]) -> str | None:
+    """Read a plant id from a device or plant record."""
+    for key in _STATION_KEYS:
+        value = record.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+        if isinstance(value, int) and not isinstance(value, bool):
+            return str(value)
+    return None
+
+
 def active_work_mode(
     groups: list[dict[str, Any]], now: datetime.datetime
 ) -> WorkMode | None:

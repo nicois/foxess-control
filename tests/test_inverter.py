@@ -155,6 +155,12 @@ def test_get_current_mode_no_schedule(foxess_sim: SimulatorHandle) -> None:
     assert mode is None
 
 
+def test_get_plant_id_single_simulator_plant(foxess_sim: SimulatorHandle) -> None:
+    """The simulator account has one plant; its station id is unchanged."""
+    inv = _make_inv(foxess_sim)
+    assert inv.get_plant_id() == "sim-plant-001"
+
+
 def test_active_work_mode_follows_the_clock() -> None:
     """A 12:00 ForceCharge window is active at 12:00 and not at 11:59."""
     from datetime import datetime
