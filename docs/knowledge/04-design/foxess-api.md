@@ -144,6 +144,30 @@ change, so edits made in the app meanwhile are lost.
   indistinguishable from the user's.
 **Traces**: C-018, C-025; `tests/test_schedule_ownership.py`
 
+### D-071: Work mode follows the cached schedule between polls
+**Decision**: The coordinator sets `_work_mode` from the inverter's cached
+schedule after each successful schedule write and at each clock minute. No
+API call is made; the REST poll still refreshes the cache.
+**Context**: Issue #22. The sensor lagged by up to a 5-minute poll when a
+session started or a window opened.
+**Priority served**: P-005 (Operational transparency)
+**Trades against**: none
+**Classification**: other
+**Known limits**: Like the poll, it ignores the Mode Scheduler master switch
+(issue #20). Edits made in the app show only after the next poll.
+**Traces**: C-020; `tests/test_inverter.py`, `tests/test_coordinator.py`
+
+### D-072: Live data only from the plant holding our serial
+**Decision**: With one plant on the account, use it. With several, resolve
+the plant containing the inverter's serial (device list, device detail, then
+each plant's module list). If none does, raise, and stay on REST polling.
+**Context**: Issue #51. `plants[0]` could be another site, so sessions could
+act on another battery's SoC.
+**Priority served**: P-002, P-005
+**Trades against**: none (losing live data beats using the wrong data)
+**Classification**: safety
+**Traces**: `foxess/inverter.py::Inverter.get_plant_id`, `tests/test_plant_id.py`
+
 ### D-068: Schedule writes default to v0, fall back to v1, and can be pinned
 **Decision**: Schedule writes go to `/op/v0/device/scheduler/enable` by
 default. In `auto` mode (the default), a v0 write refused with errno
@@ -196,7 +220,9 @@ limits current to protect cell health — but this is invisible when
 only the inverter sensor (~22°C) is displayed.
 **Rationale**: The BMS temperature is operationally critical for
 understanding why charge rates are lower than expected. It's only
-available via the web portal, not the Open API. The compound ID
+available via the web portal, not the Open API. The fetch must not
+call `async_set_updated_data`, which restarts the REST poll timer and can
+starve the poll (issue #50). The compound ID
 discovery via WebSocket avoids needing the internal device UUID
 (which required a separate `/generic/v0/device/list` call that
 rejected tokens from some accounts).
