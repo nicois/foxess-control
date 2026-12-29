@@ -130,8 +130,14 @@ def _record_commanded_mode(
     mode: WorkMode,
     *,
     kind: CommandKind = CommandKind.APPLY,
+    start: datetime.datetime | None = None,
+    until: datetime.datetime | None = None,
 ) -> None:
     """Persist the work-mode intent just commanded via a cloud schedule write.
+
+    ``start`` and ``until`` bound the group written.  Before ``start`` (a
+    window later today, or tomorrow: issue #61) and after ``until`` (issue
+    #26) the inverter is right to report something else.
 
     ``kind`` records what we did with ``mode`` (the *watched* mode):
 
@@ -155,7 +161,12 @@ def _record_commanded_mode(
         if dd.commanded_work_mode != mode.value or dd.commanded_kind != kind.value:
             dd.commanded_work_mode = mode.value
             dd.commanded_kind = kind.value
-            dd.commanded_work_mode_at = dt_util.utcnow().isoformat()
+            now = dt_util.utcnow()
+            dd.commanded_work_mode_at = (
+                max(now, start) if start is not None else now
+            ).isoformat()
+        # Not part of the intent: a session moves its group's end each tick.
+        dd.commanded_until = until.isoformat() if until is not None else None
     except Exception:  # noqa: BLE001 — recording is best-effort
         _LOGGER.debug("Failed to record commanded work mode (non-critical)")
 
@@ -169,6 +180,7 @@ def _forget_commanded_mode(hass: HomeAssistant) -> None:
         dd.commanded_work_mode = None
         dd.commanded_work_mode_at = None
         dd.commanded_kind = None
+        dd.commanded_until = None
         _clear_schedule_not_applied_issue(hass, DOMAIN)
     except Exception:  # noqa: BLE001 — recording is best-effort
         _LOGGER.debug("Failed to clear commanded work mode (non-critical)")
@@ -231,6 +243,11 @@ def reconcile_work_mode(
         commanded = dd.commanded_work_mode
         commanded_at_iso = dd.commanded_work_mode_at
         if commanded is None or commanded_at_iso is None:
+            return
+        if dd.commanded_until is not None and dt_util.utcnow() >= (
+            datetime.datetime.fromisoformat(dd.commanded_until)
+        ):
+            _forget_commanded_mode(hass)
             return
         # Legacy/None commanded_kind (intent recorded before this field
         # existed, or a persisted pre-upgrade session) falls back to APPLY —
@@ -667,7 +684,7 @@ class FoxESSCloudAdapter:
             await hass.async_add_executor_job(
                 self._inverter.set_schedule, self._groups, own
             )
-            _record_commanded_mode(hass, mode)
+            _record_commanded_mode(hass, mode, until=safe_end)
             return
 
         # Slow path: build from scratch (initial call or post-recovery)
@@ -703,7 +720,7 @@ class FoxESSCloudAdapter:
             raise
         self._groups = groups
         await hass.async_add_executor_job(self._inverter.set_schedule, groups, group)
-        _record_commanded_mode(hass, mode)
+        _record_commanded_mode(hass, mode, until=safe_end)
 
     async def remove_override(
         self,
