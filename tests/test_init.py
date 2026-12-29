@@ -968,6 +968,53 @@ class TestResolveStartEndExplicit:
         ):
             _resolve_start_end_explicit(datetime.time(10, 0), datetime.time(15, 0))
 
+    def test_window_already_over_today_means_tomorrow(self) -> None:
+        """Issue #61: at 20:00, 02:00-06:00 is the coming night."""
+        with patch(
+            "custom_components.foxess_control.dt_util.now",
+            return_value=datetime.datetime(2026, 12, 24, 20, 0, 0),
+        ):
+            start, end = _resolve_start_end_explicit(
+                datetime.time(2, 0), datetime.time(6, 0)
+            )
+        assert start == datetime.datetime(2026, 12, 25, 2, 0, 0)
+        assert end == datetime.datetime(2026, 12, 25, 6, 0, 0)
+
+    def test_window_under_way_stays_today(self) -> None:
+        with patch(
+            "custom_components.foxess_control.dt_util.now",
+            return_value=datetime.datetime(2026, 12, 24, 3, 0, 0),
+        ):
+            start, end = _resolve_start_end_explicit(
+                datetime.time(2, 0), datetime.time(6, 0)
+            )
+        assert start == datetime.datetime(2026, 12, 24, 2, 0, 0)
+        assert end == datetime.datetime(2026, 12, 24, 6, 0, 0)
+
+
+class TestResolveStartEndTomorrow:
+    def test_start_time_whose_window_is_over_means_tomorrow(self) -> None:
+        """Issue #61 for force_charge and the other timed actions."""
+        with patch(
+            "custom_components.foxess_control.dt_util.now",
+            return_value=datetime.datetime(2026, 12, 24, 20, 0, 0),
+        ):
+            start, end = _resolve_start_end(
+                datetime.timedelta(hours=4), datetime.time(2, 0)
+            )
+        assert start == datetime.datetime(2026, 12, 25, 2, 0, 0)
+        assert end == datetime.datetime(2026, 12, 25, 6, 0, 0)
+
+    def test_start_time_inside_its_window_stays_today(self) -> None:
+        with patch(
+            "custom_components.foxess_control.dt_util.now",
+            return_value=datetime.datetime(2026, 12, 24, 3, 0, 0),
+        ):
+            start, end = _resolve_start_end(
+                datetime.timedelta(hours=4), datetime.time(2, 0)
+            )
+        assert start == datetime.datetime(2026, 12, 24, 2, 0, 0)
+
 
 class TestRemoveModeFromSchedule:
     """Tests for _remove_mode_from_schedule."""

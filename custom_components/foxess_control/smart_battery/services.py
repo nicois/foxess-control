@@ -156,6 +156,10 @@ def resolve_start_end(
         start = now
 
     end = start + duration
+    if end <= now:
+        # The window is over for today, so it means the next one (#61).
+        start += datetime.timedelta(days=1)
+        end += datetime.timedelta(days=1)
     if end.date() != start.date():
         raise ServiceValidationError("Override must not extend past midnight")
     return start, end
@@ -189,7 +193,11 @@ def resolve_start_end_explicit(
             f"Window must not exceed {MAX_OVERRIDE_HOURS} hours"
         )
 
-    if start < now:
+    if end <= now:
+        # The window is over for today, so it means the next one (#61).
+        start += datetime.timedelta(days=1)
+        end += datetime.timedelta(days=1)
+    elif start < now:
         _LOGGER.warning(
             "Start time %02d:%02d is in the past (now %02d:%02d); "
             "the inverter will begin immediately",
