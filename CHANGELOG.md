@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **Live data no longer stays on `api` when every WebSocket frame is being dropped.** If the plausibility check's reference value got stuck (for example two different levels alternating, each more than 10x from the reference and from each other), every frame was dropped and nothing ever timed out or reconnected, so `sensor.foxess_data_freshness` stayed on `api` while the socket looked connected. If no frame has been accepted for 120 s while frames keep arriving, the WebSocket now logs a warning and reconnects, which resets the reference.
+
 ## 1.0.23
 
 Consolidates the 1.0.23-beta.2 … beta.8 pre-releases (beta.1 and beta.7 were not published). Headline: schedules you make in the FoxESS app are left alone, discharge stays above the house load, Self Use keeps your Min SoC on grid, live data comes from the right inverter and the right grid direction, the regular data poll keeps running while live data stalls, and a window already over today means tomorrow.
