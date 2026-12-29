@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.23-beta.7
 
 ### Fixed
 - **Live-data reconnects no longer stop the regular data poll (issue #50).** Each time the WebSocket reconnected, the 5-minute poll timer started again. When the cloud's stream kept stalling, the WebSocket reconnected more often than every 5 minutes, so the integration stopped polling. A session could then run for an hour on an old battery level while the card showed "Inverter data stale".
