@@ -248,6 +248,24 @@ class TestDischargeRequestExcludesOtherLimits:
 
         assert 50 not in taper.discharge
 
+    def test_unwritten_export_actuator_is_unknown(self) -> None:
+        """Before the session writes the actuator, its limit is unknown."""
+        taper = TaperProfile(discharge={50: TaperBin(ratio=0.2, count=4)})
+        state = _state(last_power_w=10500)
+        _record(
+            state,
+            taper,
+            50.0,
+            {"batDischargePower": 3.5, "pvPower": 0.0, "loadsPower": 0.5},
+            discharge=True,
+            export_entity=True,
+            export_limit_w=5000,
+        )
+
+        assert taper.discharge[50].ratio == pytest.approx(3500 / 10500, abs=0.01)
+        assert taper.discharge[50].count == 4
+        assert state["taper_deficit_streak"] == 0
+
     def test_unknown_inputs_only_raise_bounds(self) -> None:
         """Without a PV reading nothing can be measured, only bounded."""
         taper = TaperProfile(discharge={50: TaperBin(ratio=0.2, count=4)})

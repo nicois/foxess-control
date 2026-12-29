@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **With an export-limit entity, the taper model no longer learns a limit before the session has set it.** Until the session's first write to the export-limit entity, the inverter's export cap is unknown, so those minutes are no longer counted as the battery falling short.
+
 ## 1.0.24-beta.1
 
 ### Fixed

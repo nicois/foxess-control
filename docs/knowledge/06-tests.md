@@ -237,7 +237,7 @@ charge/discharge scenarios through containerised HA + simulator
 |---|---|---|
 | `TestMetRequestIsNotTaper` (5) | A met paced request creates no bin and no temperature streak; it only raises a lower bin to `actual / max` | C-014 |
 | `TestShortfallIsTaper` (4) | A shortfall records `actual / max_power_w`; a met full-power request records "no taper"; a sustained shortfall records temperature | C-014 |
-| `TestDischargeRequestExcludesOtherLimits` (4) | Solar, a configured export limit and the export actuator are not taper; missing inputs only raise bounds | C-014 |
+| `TestDischargeRequestExcludesOtherLimits` (5) | Solar, a configured export limit and the export actuator are not taper; an actuator the session has not written yet, and missing inputs, only raise bounds | C-014 |
 | `TestQualityGates` (2) | D-012 gates unchanged | C-014 |
 | `test_taper.py::TestSerialization::test_profile_learned_by_the_old_rule_is_discarded` | Version-1 profiles are discarded on load | C-014 |
 

@@ -641,7 +641,8 @@ discharge: the formula below):
 
 For discharge, the inverter output is `fdPwr`, or the export limit plus
 the house load when lower (the written export limit when the actuator
-paces, C-037); DC solar supplies part of it, so
+paces, C-037; unknown until the session has written it); DC solar
+supplies part of it, so
 
 ```
 request_w = min(fdPwr, export_limit_w + loads_w) − pv_w

@@ -594,7 +594,11 @@ def _discharge_taper_request_w(
         return None
     output_w = float(cur_state["last_power_w"])
     if _has_export_limit_entity(hass, domain):
+        # The actuator holds whatever was last set; until this session has
+        # written it, the cap on the output is unknown.
         export_w = cur_state.get("last_export_limit_written_w")
+        if export_w is None:
+            return None
     else:
         export_w = _get_grid_export_limit(hass, domain) or None
     if export_w is not None:
