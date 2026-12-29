@@ -464,3 +464,44 @@ class TestUnreachableIssueRendersWithPlaceholders:
         assert 0.0 < rh < 0.2, f"remaining_hours={rh} outside expected range"
         # Max power was 5000W (the effective max in this scenario).
         assert int(float(placeholders["max_power_w"])) == 5000
+
+
+class TestUnreachableIssueClearsOnCancel:
+    """Issue #65: cancelling a smart charge must take its repair with it."""
+
+    @pytest.mark.asyncio
+    async def test_cancel_clears_unreachable_issue(self) -> None:
+        from smart_battery.listeners import cancel_smart_charge  # noqa: PLC0415
+
+        now = datetime.datetime(2026, 12, 29, 5, 0, 0)
+        hass = _build_hass(coordinator_data={"SoC": 40.0})
+        dd = hass.data[_DOMAIN]
+        dd.smart_charge_state = _make_charge_state(
+            now=now,
+            end=now + datetime.timedelta(hours=1),
+            target_soc=100,
+            battery_capacity_kwh=10.0,
+            max_power_w=5000,
+            current_soc=40.0,
+        )
+        with patch(
+            "homeassistant.helpers.issue_registry.async_delete_issue"
+        ) as delete_issue:
+            cancel_smart_charge(hass, _DOMAIN)
+
+        deleted = [c.args[2] for c in delete_issue.call_args_list]
+        assert "charge_target_unreachable" in deleted
+
+    @pytest.mark.asyncio
+    async def test_cancel_for_reload_keeps_the_issue(self) -> None:
+        """A reload keeps the stored session, which resumes and re-checks."""
+        from smart_battery.listeners import cancel_smart_charge  # noqa: PLC0415
+
+        hass = _build_hass(coordinator_data={"SoC": 40.0})
+        with patch(
+            "homeassistant.helpers.issue_registry.async_delete_issue"
+        ) as delete_issue:
+            cancel_smart_charge(hass, _DOMAIN, clear_storage=False)
+
+        deleted = [c.args[2] for c in delete_issue.call_args_list]
+        assert "charge_target_unreachable" not in deleted

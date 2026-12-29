@@ -661,6 +661,10 @@ def cancel_smart_charge(
     Returns the deferred WS shutdown coroutine (if any) from the cancel hook.
     Callers should await it AFTER override removal completes.
     """
+    if clear_storage:
+        # The session is over, so is its repair (#65).  A reload keeps the
+        # stored session, which resumes and re-checks reachability.
+        _clear_unreachable_issue(hass, domain)
     return cancel_smart_session(
         get_domain_data(hass, domain),
         "smart_charge_state",
