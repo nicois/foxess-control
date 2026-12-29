@@ -790,6 +790,18 @@ class FoxESSDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             register_write(None)
         await super().async_shutdown()
 
+    def patch_data(self, changes: dict[str, Any]) -> None:
+        """Change some fields and notify listeners, keeping the poll schedule.
+
+        ``async_set_updated_data`` would reschedule the next REST poll, so a
+        caller that runs more often than the poll interval (a WebSocket
+        reconnecting every ~30 s) would stop REST polling altogether (#50).
+        """
+        if self.data is None:
+            return
+        self.data = {**self.data, **changes}
+        self.async_update_listeners()
+
     def inject_realtime_data(self, ws_data: dict[str, Any]) -> None:
         """Merge WebSocket real-time data into the current coordinator data.
 
