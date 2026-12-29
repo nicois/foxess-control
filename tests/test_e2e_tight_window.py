@@ -43,10 +43,10 @@ import pytest
 
 
 def _get_tight_window() -> Any:
-    """Import the helper.  Lives in ``tests/e2e/test_e2e.py``."""
-    from tests.e2e import test_e2e  # noqa: PLC0415
+    """Import the helper.  Lives in ``tests/e2e/_window.py``."""
+    from tests.e2e import _window  # noqa: PLC0415
 
-    return test_e2e._tight_window
+    return _window.tight_window
 
 
 def _parse_hhmm(s: str) -> int:
@@ -79,7 +79,7 @@ class _FakeClock:
 
 
 def _install_fake_clock(clock: _FakeClock) -> tuple[Any, Any]:
-    """Patch ``datetime`` and ``time`` on ``tests.e2e.test_e2e``.
+    """Patch ``datetime`` and ``time`` on ``tests.e2e._window``.
 
     Returns the two patchers; caller activates with ``.__enter__()``
     or ``.start()`` and balances on teardown.  We can't subclass
@@ -87,10 +87,10 @@ def _install_fake_clock(clock: _FakeClock) -> tuple[Any, Any]:
     instead, patch the bound module attribute with a thin stand-in
     that exposes only ``datetime.now`` (the only ``datetime``
     surface the helper uses) and ``UTC``.  Same approach for
-    ``time``: patch ``test_e2e.time`` with a stand-in exposing
+    ``time``: patch ``_window.time`` with a stand-in exposing
     ``sleep``.
     """
-    from tests.e2e import test_e2e  # noqa: PLC0415
+    from tests.e2e import _window  # noqa: PLC0415
 
     _utc = datetime.UTC
 
@@ -111,8 +111,8 @@ def _install_fake_clock(clock: _FakeClock) -> tuple[Any, Any]:
             clock.sleep(seconds)
 
     return (
-        patch.object(test_e2e, "datetime", _StandinDatetimeModule),
-        patch.object(test_e2e, "time", _StandinTimeModule),
+        patch.object(_window, "datetime", _StandinDatetimeModule),
+        patch.object(_window, "time", _StandinTimeModule),
     )
 
 
@@ -257,3 +257,36 @@ class TestTightWindowFitsRequestedDurationAfterNow:
             f"remaining after now={now_after.hour:02d}:{now_after.minute:02d} "
             f"— needs >= 8."
         )
+
+
+class TestMidnightWaitPrecedesSimulatorSetup:
+    """The midnight wait must happen before a test sets up the simulator.
+
+    Flaky Test Detection for 1.0.23-beta.3 and beta.6 started ~23:30 UTC.
+    ``test_default_install_leaves_the_scheduler_alone`` set ``soc=80`` in
+    Feedin mode, then ``_tight_window(30)`` slept until midnight while the
+    simulator exported the battery down to ~57%; the smart discharge then
+    deferred past the test's 120 s wait.  The autouse fixture now waits
+    before the test body, so a window requested at the start of a test
+    never sleeps.
+    """
+
+    @pytest.mark.parametrize("minute", range(0, 60, 3))
+    def test_window_after_the_pre_test_wait_needs_no_sleep(self, minute: int) -> None:
+        from tests.e2e import _window  # noqa: PLC0415
+
+        # A test that starts at 23:MM may spend a few minutes before it
+        # asks for its window.
+        clock = _FakeClock(
+            datetime.datetime(2026, 12, 27, 23, minute, 30, tzinfo=datetime.UTC)
+        )
+        dt_patcher, time_patcher = _install_fake_clock(clock)
+        with dt_patcher, time_patcher:
+            _window.wait_clear_of_utc_midnight()
+            clock.sleep(5 * 60)  # simulator set-up, earlier sessions
+            set_up_at = clock.now(datetime.UTC)
+            _window.tight_window(30)
+            assert clock.now(datetime.UTC) == set_up_at, (
+                f"tight_window(30) slept after a test starting at 23:{minute:02d} "
+                "had already configured the simulator"
+            )
