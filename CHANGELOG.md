@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **Live-data reconnects no longer stop the regular data poll (issue #50).** Each time the WebSocket reconnected, the 5-minute poll timer started again. When the cloud's stream kept stalling, the WebSocket reconnected more often than every 5 minutes, so the integration stopped polling. A session could then run for an hour on an old battery level while the card showed "Inverter data stale".
+- **"Not applying schedule changes" no longer appears after a window ends (issue #26).** After a timed `backup` or `feedin`, or once a session's group reached its end time, the inverter went back to Self Use as it should. The integration still expected the old mode and raised the repair on every poll. It now stops expecting a mode once its group has ended, and clears the repair.
+- **`clear_overrides` removes the "Smart charge can't reach target SoC" repair (issue #65).** The repair used to stay until the next smart charge started.
+- **A window that is already over for today means tomorrow (issue #61).** At 20:00, a smart charge from 02:00 to 06:00 used to start at once, as if the window were earlier today. It now starts at 02:00 tomorrow, and the card shows "tomorrow" next to the window. This applies to every action with a start time. A window that has started but not ended still starts at once.
+
 ## 1.0.23-beta.6
 
 ### Fixed

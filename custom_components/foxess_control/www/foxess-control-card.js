@@ -51,6 +51,7 @@ const TRANSLATIONS = {
     discharge_suspended: "Discharge Suspended",
     discharge_deferred: "Discharge Deferred",
     window: "Window",
+    tomorrow: "tomorrow",
     power: "Power",
     target: "Target",
     min_soc: "Min SoC",
@@ -107,6 +108,7 @@ const TRANSLATIONS = {
     discharge_suspended: "Entladung pausiert",
     discharge_deferred: "Entladung verzögert",
     window: "Zeitfenster",
+    tomorrow: "morgen",
     power: "Leistung",
     target: "Ziel",
     min_soc: "Min. SoC",
@@ -163,6 +165,7 @@ const TRANSLATIONS = {
     discharge_suspended: "Décharge suspendue",
     discharge_deferred: "Décharge différée",
     window: "Fenêtre",
+    tomorrow: "demain",
     power: "Puissance",
     target: "Objectif",
     min_soc: "SoC min",
@@ -219,6 +222,7 @@ const TRANSLATIONS = {
     discharge_suspended: "Ontladen gepauzeerd",
     discharge_deferred: "Ontlading uitgesteld",
     window: "Tijdvenster",
+    tomorrow: "morgen",
     power: "Vermogen",
     target: "Doel",
     min_soc: "Min SoC",
@@ -275,6 +279,7 @@ const TRANSLATIONS = {
     discharge_suspended: "Descarga suspendida",
     discharge_deferred: "Descarga diferida",
     window: "Ventana",
+    tomorrow: "mañana",
     power: "Potencia",
     target: "Objetivo",
     min_soc: "SoC mín",
@@ -331,6 +336,7 @@ const TRANSLATIONS = {
     discharge_suspended: "Scarica sospesa",
     discharge_deferred: "Scarica differita",
     window: "Finestra",
+    tomorrow: "domani",
     power: "Potenza",
     target: "Obiettivo",
     min_soc: "SoC min",
@@ -387,6 +393,7 @@ const TRANSLATIONS = {
     discharge_suspended: "Rozładowanie wstrzymane",
     discharge_deferred: "Rozładowanie odroczone",
     window: "Okno czasowe",
+    tomorrow: "jutro",
     power: "Moc",
     target: "Cel",
     min_soc: "Min. SoC",
@@ -443,6 +450,7 @@ const TRANSLATIONS = {
     discharge_suspended: "Descarga suspensa",
     discharge_deferred: "Descarga adiada",
     window: "Janela",
+    tomorrow: "amanhã",
     power: "Potência",
     target: "Objetivo",
     min_soc: "SoC mín",
@@ -499,6 +507,7 @@ const TRANSLATIONS = {
     discharge_suspended: "放电暂停",
     discharge_deferred: "放电延迟",
     window: "时段",
+    tomorrow: "明天",
     power: "功率",
     target: "目标",
     min_soc: "最低电量",
@@ -555,6 +564,7 @@ const TRANSLATIONS = {
     discharge_suspended: "放電一時停止",
     discharge_deferred: "放電遅延中",
     window: "時間帯",
+    tomorrow: "明日",
     power: "電力",
     target: "目標",
     min_soc: "最低残量",
@@ -1235,7 +1245,7 @@ class FoxESSControlCard extends HTMLElement {
     const current = a.charge_current_soc;
     const startSoc = a.charge_start_soc;
     const remaining = a.charge_remaining || "";
-    const window = a.charge_window || "";
+    const window = this._windowText(a.charge_window, a.charge_start_time);
     const slackS = a.charge_time_slack_s;
     // Match the progress-bar's SoC precision: show two decimals once the
     // interpolated value has drifted from the last confirmed integer, so
@@ -1296,7 +1306,7 @@ class FoxESSControlCard extends HTMLElement {
     const minSoc = a.discharge_min_soc;
     const current = a.discharge_current_soc;
     const remaining = a.discharge_remaining || "";
-    const window = a.discharge_window || "";
+    const window = this._windowText(a.discharge_window, a.discharge_start_time);
     const slackS = a.discharge_time_slack_s;
     const beforeStart = remaining.startsWith && remaining.startsWith("starts");
     const scheduled = beforeStart || remaining.startsWith("scheduled");
@@ -1350,6 +1360,15 @@ class FoxESSControlCard extends HTMLElement {
         </div>
       </div>
     `;
+  }
+
+  /** The session window, marked when it starts on a later day (#61). */
+  _windowText(window, startIso) {
+    if (!window) return "";
+    const start = startIso ? new Date(startIso) : null;
+    const today = new Date();
+    today.setHours(23, 59, 59, 999);
+    return start && start > today ? `${this._t("tomorrow")} ${window}` : window;
   }
 
   _renderDischargePowerValue(a, power, deferred, scheduled) {
