@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **A schedule group you switched off now always stays off (FoxESS Cloud).** If you switched a group off after its window had ended for the day, or Home Assistant first saw it off at that time, starting or ending a session or clearing one kind of override switched it back on, and it ran again the next day. The integration wrongly assumed that FoxESS switches groups off after their window. Groups are now written back as they were read. The local gateway was not affected.
+
 ## 1.0.24-beta.3
 
 (beta.2 was not published.)
