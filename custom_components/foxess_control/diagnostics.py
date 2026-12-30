@@ -200,6 +200,7 @@ async def _local_gateway_section(
                 "firmware": identity.get("firmware"),
                 "verified_profile": identity.get("verified_profile"),
                 "writes": identity.get("writes"),
+                "schedule_power": identity.get("schedule_power"),
                 "compatibility": identity.get("compatibility"),
             },
             "forward_mode": state.get("forward_mode"),

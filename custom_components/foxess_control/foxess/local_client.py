@@ -173,10 +173,11 @@ def problem_to_error(status: int, body: Any) -> LocalGatewayError:
     return error(message, status=status, code=code, problem=body)
 
 
-# v0.12.0-rc.2 is the first release whose schedule carries a ``revision``.
+# v0.12.0-rc.3 is the first release with both contracts control relies on: the
+# schedule's ``revision`` (rc.2) and the inverter's maximum schedule power.
 # A final release sorts after its candidates.
 _FINAL = 1_000_000
-_MIN_CONTROL_VERSION = (0, 12, 0, 2)
+_MIN_CONTROL_VERSION = (0, 12, 0, 3)
 _VERSION_RE = re.compile(r"v?(\d+)\.(\d+)\.(\d+)(?:-rc\.(\d+))?")
 
 

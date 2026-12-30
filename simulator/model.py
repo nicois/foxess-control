@@ -385,9 +385,12 @@ class InverterModel:
     local_gateway_energy: bool = True
     # Seconds between SSE snapshot events after the immediate first one.
     local_sse_interval_s: float = 5.0
-    # What ``GET /config`` reports. v0.12.0-rc.2 is the first with a schedule
-    # ``revision``, the oldest contract the write routes model.
-    local_gateway_version: str = "v0.12.0-rc.2"
+    # What ``GET /config`` reports. v0.12.0-rc.3 is the oldest contract the
+    # write routes model: conditional writes and a declared maximum power.
+    local_gateway_version: str = "v0.12.0-rc.3"
+    # ``identity.schedule_power``: the most a schedule group may ask for.
+    # None models an inverter the gateway has no confirmed value for.
+    local_gateway_max_power_w: int | None = 10500
     # The role of the token presented: writes need "standard".
     local_gateway_role: str = "standard"
     # The write gate's answer (a problem code: write_unsupported,

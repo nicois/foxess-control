@@ -9,7 +9,7 @@ Shapes follow foxess-local's ``openapi.yaml`` 1.0.0: signed integer watts
 (grid + import / - export, battery + charging / - discharging), a
 ``State`` snapshot, RFC 7807 problem documents with a stable ``code``,
 and a ``text/event-stream`` of ``snapshot`` / ``connection`` / ``config``
-events. Writes (``PUT /schedule``, ``PUT /work-mode``) follow v0.12.0-rc.2:
+events. Writes (``PUT /schedule``, ``PUT /work-mode``) follow v0.12.0-rc.3:
 role and write gate, conditional on the schedule's ``revision``, rationed by
 a token bucket, answered with the read-back.
 """
@@ -255,6 +255,16 @@ def render_state(model: InverterModel) -> dict[str, Any]:
             "verified_profile": "kh10-fw1.73" if model.device_type == "KH10" else None,
             "compatibility": {"live_values": "exact", "schedule": "exact"},
             "writes": {"work_mode": "verified", "schedule": "verified"},
+            **(
+                {}
+                if model.local_gateway_max_power_w is None
+                else {
+                    "schedule_power": {
+                        "max_w": model.local_gateway_max_power_w,
+                        "source": "model",
+                    }
+                }
+            ),
         },
         "inverter_state": "on-grid",
         "grid_connected": True,
@@ -467,6 +477,11 @@ async def handle_put_schedule(request: web.Request) -> web.Response:
     }
     if asked == _content(held):
         return web.json_response(held)  # already held: not sent, costs nothing
+    max_w = model.local_gateway_max_power_w
+    for i, g in enumerate(asked["groups"]):
+        # An unchanged group passes: an owner's own must not block other edits.
+        if max_w is not None and g["fd_pwr_w"] > max_w and g != held["groups"][i]:
+            return _invalid(f"groups[{i}].fd_pwr_w", f"must be in 0..{max_w}")
     revision = body.get("revision")
     if revision is not None and revision != held.get("revision"):
         return _problem(409, "schedule_changed", "Schedule changed", applied="no")

@@ -231,6 +231,22 @@ class TestFailures:
         assert excinfo.value.code == "schedule_overlap"
 
     @pytest.mark.asyncio
+    async def test_too_much_power_is_refused_unless_already_held(
+        self, client: FoxESSLocalClient, sim: SimulatorHandle
+    ) -> None:
+        """An owner's group above the limit must not block our own edit."""
+        await _write(client, {**CHARGE, "fdPwr": 8000})
+        sim.set(local_gateway_max_power_w=5000)
+        with pytest.raises(LocalGatewayError) as excinfo:
+            await _write(client, {**CHARGE, "fdPwr": 5001})
+        assert excinfo.value.code == "invalid_value"
+        assert await _budget(client) == 9
+
+        held = (await client.get_state())["schedule"]
+        answer = await _write(client, *groups_from_gateway(held), DISCHARGE)
+        assert [g["fd_pwr_w"] for g in answer["groups"][:2]] == [8000, 3000]
+
+    @pytest.mark.asyncio
     async def test_no_revision_until_the_table_has_been_read(
         self, client: FoxESSLocalClient, sim: SimulatorHandle
     ) -> None:
@@ -260,20 +276,20 @@ class TestWorkMode:
 @pytest.mark.parametrize(
     ("version", "expected"),
     [
-        ("v0.12.0-rc.2", True),
+        ("v0.12.0-rc.3", True),
         ("v0.12.0-rc.10", True),
         ("v0.12.0", True),
         ("0.12.1", True),
         ("v1.0.0-rc.1", True),
-        ("v0.12.0-rc.2-5-gabc1234", True),
-        ("v0.12.0-rc.1", False),
+        ("v0.12.0-rc.3-5-gabc1234", True),
+        ("v0.12.0-rc.2", False),
         ("v0.11.9", False),
         ("dev", False),
         ("", False),
         (None, False),
     ],
 )
-def test_control_needs_the_schedule_revision(
+def test_control_needs_a_recent_enough_gateway(
     version: str | None, expected: bool
 ) -> None:
     assert supports_control(version) is expected

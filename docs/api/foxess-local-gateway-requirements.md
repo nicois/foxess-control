@@ -1,9 +1,9 @@
 ---
 project: FoxESS Control
 audience: foxess-local gateway developers
-status: §1-§3 delivered; §4 requested
+status: delivered (§1-§4)
 written: 2026-11-19, updated 2026-12-30
-against: foxess-local v0.12.0-rc.2, /api/v1/openapi.yaml 1.0.0
+against: foxess-local v0.12.0-rc.3, /api/v1/openapi.yaml 1.0.0
 ---
 
 # What the foxess-control local backend needs from the gateway
@@ -18,7 +18,7 @@ implement and test against.
 | §1 Lifetime energy counters | Delivered in v0.2.0 |
 | §2 Write-budget visibility | Delivered in v0.2.0; a token bucket (`recharge_s`) since v0.6.0 |
 | §3 Conditional schedule write | Delivered in v0.12.0-rc.2 |
-| §4 Maximum schedule power | **Requested** |
+| §4 Maximum schedule power | Delivered in v0.12.0-rc.3, for the KH10; other models as their values are confirmed |
 
 Units follow the existing API: watts as integers. New energy fields are
 kWh (see §1).
@@ -136,16 +136,15 @@ Add `write_budget` to `State`, so it appears in `GET /state` and in
 into the table it read could undo a change made in between. Since
 v0.12.0-rc.2 the schedule carries a `revision`. A write that sends it back
 is `409 schedule_changed`, with nothing written, if the inverter's table is
-another one by then. The integration always sends it, so v0.12.0-rc.2 is
-the oldest gateway it will control an inverter through.
+another one by then. The integration always sends it.
 
-## 4. Maximum schedule power (requested)
+## 4. Maximum schedule power (delivered)
 
-`PUT /schedule` accepts `fd_pwr_w` 0..10500 on every model. Guessing the
-device's own limit from its capacity is too high on some models (the
-inverter may refuse the write) and too low on others.
+Before v0.12.0-rc.3, `PUT /schedule` accepted `fd_pwr_w` 0..10500 on every
+model. Guessing the device's own limit from its capacity is too high on some
+models (the inverter may refuse the write) and too low on others.
 
-Add one optional object to `identity` in `GET /state`:
+The gateway serves one optional object in `identity` in `GET /state`:
 
 ```json
 "schedule_power": {"max_w": 10500, "source": "device"}
@@ -158,12 +157,17 @@ Add one optional object to `identity` in `GET /state`:
   confirmed models) or `installer` (a setting).
 - **Absent while unknown.** A default of 10500 could not be told from a
   real limit.
-- Wanted, not required: refuse a higher `fd_pwr_w` with `400
-  invalid_value` before writing, except on a group that is unchanged from
-  the table the inverter holds.
+- A higher `fd_pwr_w` is refused with `400 invalid_value` before
+  writing, except on a group that is unchanged from the table the inverter
+  holds.
 
-It is optional, so it does not raise the minimum version: without it the
-integration falls back to its estimate.
+Without a value the integration falls back to its estimate. v0.12.0-rc.3 is
+the oldest gateway it will control an inverter through, so a missing value
+on an identified inverter always means "not confirmed for this model".
+
+Still useful: values for more models. The FoxESS cloud declares the same
+figure as the `fdpwr` maximum in `/op/v3/device/scheduler/get`
+`properties`.
 
 ## 5. Spec discrepancies noticed
 

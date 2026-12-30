@@ -18,12 +18,12 @@ fully merged.
 | How sessions and actions reach the inverter | **Full schedule-table writes** (`PUT /schedule`), as on the cloud, at least for the first implementation (D-075 below). The gateway's schedule override is not used yet |
 | Write-budget reserve | **2** writes, kept for safety and teardown |
 | Which inverters get control | **All of them.** foxess-local decides per model and may refuse a write; we report its refusal and never pre-filter on `identity.writes` |
-| Minimum gateway version | **v0.12.0-rc.2**, the first release with the schedule `revision` (conditional table write); v0.12.0 and later pass the same check. Checked from `GET /config` `version` (reasoning in "Minimum gateway version") |
+| Minimum gateway version | **v0.12.0-rc.3**, the first release with both the schedule `revision` (conditional table write, rc.2) and `identity.schedule_power` (the inverter's maximum schedule power); v0.12.0 and later pass the same check. Checked from `GET /config` `version` (reasoning in "Minimum gateway version") |
 
 ## The gateway today
 
 Authoritative source: the `foxess` repo's `api/openapi.yaml` (API
-`1.0.0` throughout; releases v0.1.1 … v0.11.0, v0.12.0-rc.2).
+`1.0.0` throughout; releases v0.1.1 … v0.11.0, v0.12.0-rc.3).
 
 | Gateway feature | Since | Effect on this plan |
 |---|---|---|
@@ -36,6 +36,7 @@ Authoritative source: the `foxess` repo's `api/openapi.yaml` (API
 | `energy` lifetime counters, `counter-reset` system event | v0.2.0 | Already mapped by `_map_energy`; a reset mid-session needs re-baselining |
 | Schedule override (`PUT/DELETE /schedule/override`), `yours` flag | v0.4.0; `yours` v0.11.0 | Not used now (see D-075 alternatives) |
 | Schedule `revision` in `GET /state`: `PUT /schedule` with it writes only if the inverter still holds that table, else `409 schedule_changed`, nothing written, no budget spent. A repeat of a write that already landed succeeds. With the inverter offline, a write with a `revision` is `503 inverter_offline`, not queued | v0.12.0-rc.2 | Closes the lost-update window between our read and our write; sets the minimum version |
+| `identity.schedule_power` (`max_w`, `source`): the highest `fd_pwr_w` the inverter accepts. Absent while unknown; only the KH10 has a value so far. A higher enabled group is `400 invalid_value` before anything is written, unless it is unchanged | v0.12.0-rc.3 | `max_power_w` on local (gap 7) |
 | Tokenless reads off for new installs; the serial number needs a token | v0.12.0-rc.1 | With v0.12.0 as the minimum, a token is always needed (gap 10) |
 | No Min SoC setting outside schedule groups | — | The cloud handback's Min-SoC capture (#4, #16) has no local counterpart |
 
@@ -66,15 +67,15 @@ Authoritative source: the `foxess` repo's `api/openapi.yaml` (API
    will not write must end in a clear repair, not in a circuit breaker.
 6. **Min SoC.** The handback (#4, #16) writes a persistent Min SoC
    setting that the gateway does not have.
-7. **Device power limit (C-042).** The gateway accepts `fd_pwr_w`
-   0..10500 for every model and declares no per-device maximum.
+7. **Device power limit (C-042).** The gateway declares it since
+   v0.12.0-rc.3, for the KH10 only; other models need a fallback.
 8. **Simulator (C-028).** `simulator/local_gateway.py` serves only
    `/state`, `/config`, `/events`.
 9. **Leftover refusals** to remove once control works: `_get_inverter`,
    the deferred-discharge refusal (f240028), and discarding sessions on a
    switch to local (D-066).
 10. **Token.** The local token is optional in the config flow. From
-    v0.12.0 (the minimum is its rc.2), new installs need a token for reads and
+    v0.12.0 (the minimum is its rc.3), new installs need a token for reads and
     for the serial (which D-066 matches), and control needs a standard
     one. The config flow makes the token required for the local backend,
     and an entry without one gets a repair asking for it.
@@ -131,14 +132,16 @@ keeps windows inside one day.
 - **Start times and midnight.** A window that starts later today or
   tomorrow (#61) is written with its start time, as on the cloud, and the
   inverter waits for it. No session needs a write past 23:59 (C-009).
-- **Power limit.** `max_power_w` is `min(10500, capacity × 1050)` until the
-  gateway declares a device maximum; `fd_pwr_w` is clamped to it (C-042
-  analogue). This is the fallback C-042 calls wrong on the cloud: it
-  undershoots where `capacity` is truncated and overshoots on non-KH
-  models. On local an overshoot is refused by the inverter (`502`,
-  `inverter_exception`) and ends the session, so the requirements doc
-  asks for the declared maximum. Without it the estimate stays, and a
-  refused power value is explained in a repair.
+- **Power limit.** `max_power_w` is `identity.schedule_power.max_w`, and
+  our own groups' `fd_pwr_w` is clamped to it (C-042 analogue); a group we
+  did not write is sent back as it was read. The gateway
+  leaves it out for models it has no confirmed value for: every model but
+  the KH10 so far. There we fall back to `min(10500, capacity × 1050)`, the
+  estimate C-042 calls wrong on the cloud, and say that it is an estimate.
+  An overshoot may then be refused by the inverter (`502`,
+  `inverter_exception`), which a repair explains. It is read again with
+  every `GET /state`, because it is also absent until the inverter is
+  identified.
 - **Work mode.** `self_use` and `feedin` "now" use `PUT /work-mode`;
   modes in windows use groups.
 - **Min SoC.** No local Min SoC setting: the handback writes no Min SoC
@@ -203,21 +206,26 @@ A refusal during a running session ends it the same way as an abort
 (C-024 → self-use, C-025 cleanup). The cleanup is attempted once and may
 itself be refused; the repair then names the groups left on the inverter.
 
-### Minimum gateway version: v0.12.0-rc.2
+### Minimum gateway version: v0.12.0-rc.3
 
-v0.12.0 is required for the schedule `revision` (in v0.12.0-rc.2): the
-conditional table write that makes read-modify-write safe against the
-owner, the FoxESS app or another automation changing the table between
-our read and our write. Without it a session write can silently undo
-their change, and a teardown can restore groups they had removed.
+Two contracts set the minimum (owner's decision, 2026-12-30):
 
-The check is "≥ 0.12.0-rc.2", permanently. In version order rc.2 comes
-before 0.12.0, so v0.12.0 and later pass it without a code change, and
-the KH10 trial (iteration 4) can run on the rc. v0.12.0-rc.1 and earlier
-have no `revision`. The minimum moves only when a contract this plan
-uses changes, never on a release date: raising it later would refuse a
-gateway that was accepted before. v0.12.0 also turns off tokenless reads
-for new installs, so a token is always required (gap 10).
+- **The schedule `revision`** (rc.2): the conditional table write that makes
+  read-modify-write safe against the owner, the FoxESS app or another
+  automation changing the table between our read and our write. Without it a
+  session write can silently undo their change, and a teardown can restore
+  groups they had removed.
+- **`identity.schedule_power`** (rc.3): the inverter's maximum schedule
+  power. From rc.3 on, a missing value on an identified inverter means one
+  thing only: foxess-local has none confirmed for this model. The gateway
+  being too old is ruled out.
+
+The check is "≥ 0.12.0-rc.3", permanently. In version order rc.3 comes
+before 0.12.0, so v0.12.0 and later pass it without a code change, and the
+KH10 trial (iteration 3) can run on the rc. The minimum moves only when a
+contract this plan uses changes, never on a release date: raising it later
+would refuse a gateway that was accepted before. v0.12.0 also turns off
+tokenless reads for new installs, so a token is always required (gap 10).
 
 v0.11.0 is not needed for its own sake. It was in the first draft only
 for `yours` on the schedule override, which table writes do not use.
@@ -249,7 +257,8 @@ contract, so nothing older would be tested.
      write with a `revision`, the token bucket, `429`, the write gate's
      refusals per model, and `applied: partial`.
    - Refresh the requirements doc: mark the conditional write delivered
-     (v0.12.0-rc.2); keep asking for the declared device maximum.
+     (v0.12.0-rc.2) and ask for the declared device maximum (delivered
+     in v0.12.0-rc.3).
    Found while building it, for iteration 2:
    - **A slot keeps its own fields.** Import / export limit, solar flag
      and after-cut-off action belong to the slot, and a field left out of
