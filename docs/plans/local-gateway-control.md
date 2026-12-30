@@ -18,12 +18,12 @@ fully merged.
 | How sessions and actions reach the inverter | **Full schedule-table writes** (`PUT /schedule`), as on the cloud, at least for the first implementation (D-075 below). The gateway's schedule override is not used yet |
 | Write-budget reserve | **2** writes, kept for safety and teardown |
 | Which inverters get control | **All of them.** foxess-local decides per model and may refuse a write; we report its refusal and never pre-filter on `identity.writes` |
-| Minimum gateway version | **v0.8.0**, checked from `GET /config` `version` (reasoning in "Minimum gateway version") |
+| Minimum gateway version | **v0.12.0**, for the schedule `revision` (conditional table write). Until v0.12.0 is final, v0.12.0-rc.2 is accepted. Checked from `GET /config` `version` (reasoning in "Minimum gateway version") |
 
 ## The gateway today
 
 Authoritative source: the `foxess` repo's `api/openapi.yaml` (API
-`1.0.0` throughout; releases v0.1.1 … v0.11.0, v0.12.0-rc.1).
+`1.0.0` throughout; releases v0.1.1 … v0.11.0, v0.12.0-rc.2).
 
 | Gateway feature | Since | Effect on this plan |
 |---|---|---|
@@ -35,7 +35,8 @@ Authoritative source: the `foxess` repo's `api/openapi.yaml` (API
 | `PUT /work-mode` (`self-use` / `feed-in`) | v0.1.0 | `feedin` "now", and the handback's work mode |
 | `energy` lifetime counters, `counter-reset` system event | v0.2.0 | Already mapped by `_map_energy`; a reset mid-session needs re-baselining |
 | Schedule override (`PUT/DELETE /schedule/override`), `yours` flag | v0.4.0; `yours` v0.11.0 | Not used now (see D-075 alternatives) |
-| Tokenless reads off for new installs; the serial number needs a token | Unreleased (in v0.12.0-rc.1) | Affects the read-only backend too (gap 10) |
+| Schedule `revision` in `GET /state`: `PUT /schedule` with it writes only if the inverter still holds that table, else `409 schedule_changed`, nothing written, no budget spent. A repeat of a write that already landed succeeds. With the inverter offline, a write with a `revision` is `503 inverter_offline`, not queued | v0.12.0-rc.2 | Closes the lost-update window between our read and our write; sets the minimum version |
+| Tokenless reads off for new installs; the serial number needs a token | v0.12.0-rc.1 | With v0.12.0 as the minimum, a token is always needed (gap 10) |
 | No Min SoC setting outside schedule groups | — | The cloud handback's Min-SoC capture (#4, #16) has no local counterpart |
 
 ## Gaps on our side
@@ -71,9 +72,11 @@ Authoritative source: the `foxess` repo's `api/openapi.yaml` (API
 9. **Leftover refusals** to remove once control works: `_get_inverter`,
    the deferred-discharge refusal (f240028), and discarding sessions on a
    switch to local (D-066).
-10. **Token.** The local token is optional in the config flow. On
-    v0.12 new installs, reads and the serial (which D-066 matches) need
-    one, and control needs a standard one.
+10. **Token.** The local token is optional in the config flow. From
+    v0.12.0 (now the minimum), new installs need a token for reads and
+    for the serial (which D-066 matches), and control needs a standard
+    one. The config flow makes the token required for the local backend,
+    and an entry without one gets a repair asking for it.
 11. **Stale docs.** The requirements doc still says "requested (not yet
     implemented)" against v0.1.1; `write_budget` and `energy` exist now.
 12. **Counter reset.** A `counter-reset` during a session with a feed-in
@@ -102,14 +105,28 @@ keeps windows inside one day.
   `asyncio.run_coroutine_threadsafe(...).result(timeout)`, and asserts it
   is not called on the loop thread (that would deadlock). Converting the
   call sites to async is a separate refactor, not part of this plan.
-- **Read-modify-write.** The table is read from `GET /state` immediately
-  before each write, and the write's read-back replaces our copy. A
-  foreign group (the owner's, or another token's override) is kept like an
-  app-made group on the cloud. Between our read and our write the owner
-  or an automation can change the table; we would then write back what we
-  read. This lost-update window also exists on the cloud; the
-  requirements doc asks the gateway for a conditional write (a table
-  version with `If-Match`).
+- **Read-modify-write with `revision`.** The table and its `revision`
+  are read from `GET /state` immediately before each write, the change is
+  merged in, and the write carries that `revision`. The answer's read-back
+  and new `revision` replace our copy. A foreign group (the owner's, or
+  another token's override) is kept like an app-made group on the cloud.
+  - **`409 schedule_changed`:** someone changed the table between our
+    read and our write. Nothing was written and no budget was spent, so
+    re-read, re-merge and send again, up to 3 attempts; then the action
+    fails with a repair. This closes the lost-update window the cloud path
+    still has.
+  - **No `revision` yet:** `GET /state` leaves it out until the gateway
+    has read the whole table (after a gateway restart). We wait and do not
+    write without one, since that would replace whatever the inverter
+    holds.
+  - **Timeout (`504`, `applied: unknown`):** repeating the same write is
+    safe, because a repeat of a write that already landed succeeds.
+  - **Inverter offline (`503 inverter_offline`):** a write with a
+    `revision` is refused, not queued for later. It counts as an adapter
+    error, so the circuit breaker holds position and then aborts
+    (C-024), as when the cloud is unreachable. We never fall back to a
+    queued write without `revision`: it could land minutes later on a
+    table that has changed since.
 - **Start times and midnight.** A window that starts later today or
   tomorrow (#61) is written with its start time, as on the cloud, and the
   inverter waits for it. No session needs a write past 23:59 (C-009).
@@ -185,14 +202,25 @@ A refusal during a running session ends it the same way as an abort
 (C-024 → self-use, C-025 cleanup). The cleanup is attempted once and may
 itself be refused; the repair then names the groups left on the inverter.
 
-### Minimum gateway version: v0.8.0
+### Minimum gateway version: v0.12.0
 
-Nothing in the table-write path needs v0.11.0. v0.11.0 was in the first
-draft only for `yours` on the schedule override: with one override per
-token, `yours` is how we would have told our own override from another
-automation's after a restart. Table writes do not use the override.
+v0.12.0 is required for the schedule `revision` (in v0.12.0-rc.2): the
+conditional table write that makes read-modify-write safe against the
+owner, the FoxESS app or another automation changing the table between
+our read and our write. Without it a session write can silently undo
+their change, and a teardown can restore groups they had removed.
 
-v0.8.0 is the newest change to the write semantics this plan depends on:
+Until v0.12.0 is final, v0.12.0-rc.2 is accepted, so the KH10 trial
+(iteration 4) can run on it. In version order rc.2 comes before 0.12.0,
+so the check is "≥ 0.12.0-rc.2". v0.12.0-rc.1 and earlier have no
+`revision`. Once v0.12.0 is released, the check moves to ≥ 0.12.0 and
+the rc stops being accepted. v0.12.0 also turns off tokenless reads for
+new installs, so a token is always required (gap 10).
+
+v0.11.0 is not needed for its own sake. It was in the first draft only
+for `yours` on the schedule override, which table writes do not use.
+
+Older write semantics the plan relies on, all included in v0.12.0:
 
 - `applied: partial` and `inverter_exception`. A schedule save is several
   inverter writes. Before v0.8.0, a save the inverter refused after taking
@@ -202,10 +230,10 @@ v0.8.0 is the newest change to the write semantics this plan depends on:
   it at 10 % and refused lower values that the cloud path writes.
 - The token-bucket budget (v0.6.0), which the pacing above models.
 
-The version comes from `GET /config` `version`. Below v0.8.0, control is
-refused with a repair asking to update foxess-local; reading still works.
-The simulator and the E2E tests model only the ≥ v0.8.0 contract, so
-nothing older would be tested.
+The version comes from `GET /config` `version`. Below the minimum,
+control is refused with a repair asking to update foxess-local; reading
+still works. The simulator and the E2E tests model only the minimum's
+contract, so nothing older would be tested.
 
 ## Iterations
 
@@ -215,10 +243,11 @@ nothing older would be tested.
    - Group mapper, with round-trip tests against the gateway fixtures.
    - Version check and the token prompt (gap 10).
    - Simulator: `PUT /schedule` and `PUT /work-mode` with read-back,
-     the token bucket, `429`, the write gate's refusals per model, and
-     `applied: partial`.
-   - Refresh the requirements doc: the conditional write and the declared
-     device maximum.
+     `revision` and `409 schedule_changed`, `503 inverter_offline` for a
+     write with a `revision`, the token bucket, `429`, the write gate's
+     refusals per model, and `applied: partial`.
+   - Refresh the requirements doc: mark the conditional write delivered
+     (v0.12.0-rc.2); keep asking for the declared device maximum.
 2. **Sessions and actions.**
    - `ScheduleBackend`, `LocalScheduleBackend`, the schedule adapter over
      both backends.
@@ -233,6 +262,10 @@ nothing older would be tested.
        start), `feedin`, `backup`, `clear_overrides`, handback, and owner
        groups left intact;
      - budget at the reserve: pacing holds, teardown still writes;
+     - an owner edit between our read and our write: `409`, re-read,
+       the owner's group kept; three `409`s in a row fail with a repair;
+     - no `revision` yet after a gateway restart: no write until it
+       appears;
      - a refusing model: the action fails with a repair and the session
        ends cleanly;
      - gateway restart and HA restart mid-session.
