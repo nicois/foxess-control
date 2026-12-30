@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.24-beta.2
 
 ### Added
 - **Control through the local gateway (beta).** `smart_charge`, `smart_discharge`, `force_charge`, `force_discharge`, `feedin`, `backup`, `clear_overrides` and `disable_scheduler` now work with a foxess-local gateway, without the FoxESS Cloud. This needs foxess-local v0.12.0-rc.3 or later and an access token with the **standard** role. It has been tested against a simulator, not yet on a real inverter. Your own schedule groups are kept exactly as they are, even if you change them while a session is running. foxess-local decides which inverters it can write to; if it refuses, a repair says why and what to do.
