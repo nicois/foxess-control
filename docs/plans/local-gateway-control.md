@@ -1,7 +1,7 @@
 # Plan: control through the foxess-local gateway (D-064 phase 2)
 
 Written 2026-12-29, revised 2026-12-30 with the owner's decisions.
-Status: decided, not started.
+Status: iteration 1 done (2026-12-30); iteration 2 next.
 
 The local backend (D-064, 1.0.22) reads from foxess-local and refuses every
 control action (`_helpers._get_inverter` → `local_control_unavailable`).
@@ -31,7 +31,7 @@ Authoritative source: the `foxess` repo's `api/openapi.yaml` (API
 | Write gate on every write: `501 write_unsupported` (unmapped / not supported), `403 write_unverified` (untested on this model; an installer can grant it with `PUT /write-override`), `409 checks_failing`, `503 device_not_identified` | v0.1.0 | The gateway decides which models are writable; we surface its answer |
 | Roles `read-only < standard < expert < installer`; `PUT /schedule` and `PUT /work-mode` need **standard**; `403 insufficient_role` | v0.1.0 | Control needs a standard token. The API has no way to read a token's role |
 | `write_budget` per setting in `State` and `ConfigEvent`; `429 write_budget` with `Retry-After`. Token bucket (burst 10, one back every 6 min by default) with `recharge_s`, `next_free_at` | v0.2.0; bucket v0.6.0 | One `PUT /schedule` costs one `schedule` token. A write the inverter already holds is skipped and costs nothing (`WithSkipUnchanged`) |
-| `504 command_failed` with `applied: partial` and `inverter_exception` when the inverter refuses one of a schedule save's writes after taking earlier ones; min SoC on grid accepted 0..100 | v0.8.0 | We can tell a half-applied table from a refused one |
+| `502 command_failed` with `applied: partial` and `inverter_exception` when the inverter refuses one of a schedule save's writes after taking earlier ones; min SoC on grid accepted 0..100 | v0.8.0 | We can tell a half-applied table from a refused one |
 | `PUT /work-mode` (`self-use` / `feed-in`) | v0.1.0 | `feedin` "now", and the handback's work mode |
 | `energy` lifetime counters, `counter-reset` system event | v0.2.0 | Already mapped by `_map_energy`; a reset mid-session needs re-baselining |
 | Schedule override (`PUT/DELETE /schedule/override`), `yours` flag | v0.4.0; `yours` v0.11.0 | Not used now (see D-075 alternatives) |
@@ -51,12 +51,13 @@ Authoritative source: the `foxess` repo's `api/openapi.yaml` (API
 2. **No group mapper.** Cloud groups (`workMode` camel-case, `fdSoc`,
    `fdPwr`, `minSocOnGrid`, `maxSoc`, `endHour:endMinute` = window end)
    differ from gateway groups (`work_mode` kebab-case, `*_pct`, `*_w`,
-   `end` = the window's **last minute**, all 8 groups with `index`).
+   all 8 groups with `index`). The window minutes are the same numbers in
+   both, the inverter's own registers: a group runs through its end minute.
 3. **No write methods or error classes** in `FoxESSLocalClient`:
    `problem_to_error` exists, but nothing separates transient (`409
    command_in_flight`, `503 inverter_offline`, `503 schedule_unknown`),
    budget (`429`), refusal (`501`, `403`, `409 checks_failing`) and
-   half-applied (`504 applied: partial|unknown`) answers.
+   half-applied (`502 applied: partial`, `504 applied: unknown`) answers.
 4. **Write budget.** Smart discharge may change power every minute
    (≥ 500 W). The default bucket sustains one write per 6 minutes, so a
    session runs it dry; a `429` today would count as an adapter error, and
@@ -134,10 +135,10 @@ keeps windows inside one day.
   gateway declares a device maximum; `fd_pwr_w` is clamped to it (C-042
   analogue). This is the fallback C-042 calls wrong on the cloud: it
   undershoots where `capacity` is truncated and overshoots on non-KH
-  models. On local an overshoot is refused by the inverter (`504`,
+  models. On local an overshoot is refused by the inverter (`502`,
   `inverter_exception`) and ends the session, so the requirements doc
-  asks for the declared maximum, and iteration 1 needs it before
-  iteration 2 ships.
+  asks for the declared maximum. Without it the estimate stays, and a
+  refused power value is explained in a repair.
 - **Work mode.** `self_use` and `feedin` "now" use `PUT /work-mode`;
   modes in windows use groups.
 - **Min SoC.** No local Min SoC setting: the handback writes no Min SoC
@@ -195,8 +196,8 @@ card so the user can see in advance what foxess-local reports.
 | `409 checks_failing` | A plausibility check says the register map looks wrong | As above; not overridable, so the repair points at foxess-local's own checks |
 | `403 insufficient_role` | The token is below standard | Repair asking for a standard token; control is refused until the entry's token changes |
 | `503 device_not_identified`, `inverter_offline`, `schedule_unknown`, `409 command_in_flight` | Transient | Retried on the next tick; counts toward C-024 as today |
-| `504 command_failed`, `applied: no` | Refused, nothing landed | Adapter error (C-024) |
-| `504 command_failed`, `applied: partial|unknown` | Some of the write may have landed | Re-read the table before anything else; treat as an adapter error. The ledger records only what the read-back shows |
+| `502 command_failed`, `applied: no` | Refused by the inverter, nothing landed | Adapter error (C-024) |
+| `502 command_failed`, `applied: partial`; `504 command_failed`, `applied: unknown` | Some of the write may have landed | Re-read the table before anything else; treat as an adapter error. The ledger records only what the read-back shows |
 
 A refusal during a running session ends it the same way as an abort
 (C-024 → self-use, C-025 cleanup). The cleanup is attempted once and may
@@ -249,6 +250,22 @@ contract, so nothing older would be tested.
      refusals per model, and `applied: partial`.
    - Refresh the requirements doc: mark the conditional write delivered
      (v0.12.0-rc.2); keep asking for the declared device maximum.
+   Found while building it, for iteration 2:
+   - **A slot keeps its own fields.** Import / export limit, solar flag
+     and after-cut-off action belong to the slot, and a field left out of
+     a write keeps the old value. The mapper keeps every held group in its
+     slot and states these fields on new groups. The values for our force
+     groups (no limits, `pv: true`, `after_cutoff: self-use`) need
+     confirming in the live trial.
+   - **`_merge_with_existing` cannot be reused as it is.** It drops every
+     Self Use group, which on the gateway includes the owner's all-day
+     default group and its min SoC, and `_sanitize_group` raises an
+     owner's `fdSoc` below 11. On local, keep groups we did not write
+     untouched and put ours in a slot before the all-day one (the
+     lowest-numbered window wins); the mapper already places it so.
+   - **Touching windows lose a minute.** The gateway refuses two windows
+     that share a minute, so the mapper trims our group. The ledger must
+     claim the group as read back, not as asked.
 2. **Sessions and actions.**
    - `ScheduleBackend`, `LocalScheduleBackend`, the schedule adapter over
      both backends.

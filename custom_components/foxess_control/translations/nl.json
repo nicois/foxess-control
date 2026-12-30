@@ -365,7 +365,7 @@
       },
       "local": {
         "title": "FoxESS Control — lokale gateway",
-        "description": "Maak verbinding met een foxess-local-gateway in je netwerk. Laat het token leeg als de gateway openbare alleen-lezen-toegang toestaat. Een token met de rol standard wordt aanbevolen, zodat slim laden en ontladen het kunnen gebruiken zodra lokale aansturing beschikbaar is.",
+        "description": "Maak verbinding met een foxess-local-gateway in je netwerk. Maak een token aan in de webinterface van de gateway (More → Settings → Access tokens). Geef het de rol standard, zodat slim laden en ontladen het kunnen gebruiken zodra lokale aansturing beschikbaar is.",
         "data": {
           "local_url": "Gateway-URL",
           "local_token": "Toegangstoken"
@@ -409,6 +409,7 @@
       "ws_connect_failed": "Could not establish a WebSocket connection. Login succeeded but the real-time stream is unavailable.",
       "local_cannot_connect": "Kan de foxess-local-gateway niet bereiken. Controleer de URL en of de gateway draait.",
       "local_invalid_auth": "De gateway heeft het token geweigerd. Controleer het, en of de rol minstens read-only is.",
+      "local_token_required": "Voer een toegangstoken in. Maak het aan in de webinterface van de gateway (More → Settings → Access tokens).",
       "inverter_not_identified": "De gateway heeft de omvormer nog niet herkend. Wacht tot de gateway de omvormer online toont en probeer het opnieuw."
     }
   },
@@ -500,6 +501,10 @@
     "unowned_schedule_groups": {
       "title": "Planningsgroepen die niet door deze integratie zijn gemaakt",
       "description": "De planning van de omvormer bevat deze groepen, waarvan deze versie van FoxESS Control niet heeft vastgelegd dat ze die heeft gemaakt:\n\n{groups}\n\nAls u ze in de FoxESS-app hebt gemaakt, blijven ze ongewijzigd en kunt u deze melding negeren.\n\nZo niet, dan zijn ze mogelijk achtergebleven van een eerdere versie. Ze herhalen zich elke dag totdat ze worden verwijderd: verwijder ze in de FoxESS-app of gebruik de actie `clear_overrides`."
+    },
+    "local_token_missing": {
+      "title": "De lokale gateway heeft een toegangstoken nodig",
+      "description": "**{entry}** maakt zonder toegangstoken verbinding met foxess-local. Nieuwe foxess-local-installaties staan dat niet meer toe, en het serienummer van de omvormer is alleen met een token zichtbaar.\n\nLezen blijft werken zolang de gateway openbare toegang toestaat. Maak om dat zo te houden een token met de rol **standard** aan in de webinterface van de gateway (More → Settings → Access tokens) en voer het hier in via **⋮ → Opnieuw configureren → Lokale gateway**."
     }
   },
   "selector": {

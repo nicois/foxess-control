@@ -328,7 +328,7 @@ class FoxessControlConfigFlow(ConfigFlow, domain=DOMAIN):
             data_schema=vol.Schema(
                 {
                     vol.Required(CONF_LOCAL_URL, default=url): str,
-                    vol.Optional(CONF_LOCAL_TOKEN, default=""): str,
+                    vol.Required(CONF_LOCAL_TOKEN): str,
                 }
             ),
             errors=errors,
@@ -337,7 +337,13 @@ class FoxessControlConfigFlow(ConfigFlow, domain=DOMAIN):
     async def _check_gateway(
         self, url: str, token: str
     ) -> tuple[dict[str, Any], dict[str, str]]:
-        """Read ``GET /state`` from the gateway: ``(state, errors)``."""
+        """Read ``GET /state`` from the gateway: ``(state, errors)``.
+
+        A token is always needed: without one a gateway may refuse reads, and
+        it withholds the serial the entry is identified by.
+        """
+        if not token:
+            return {}, {CONF_LOCAL_TOKEN: "local_token_required"}
         client = FoxESSLocalClient(async_get_clientsession(self.hass), url, token)
         try:
             state = await client.get_state()
@@ -661,9 +667,9 @@ class FoxessControlConfigFlow(ConfigFlow, domain=DOMAIN):
                 {
                     vol.Required(CONF_LOCAL_URL, default=url): str,
                     # suggested_value, not default: a default is re-applied
-                    # when the field is cleared, so the token could never be
-                    # removed.
-                    vol.Optional(
+                    # when the field is cleared, so clearing it would silently
+                    # keep the old token.
+                    vol.Required(
                         CONF_LOCAL_TOKEN, description={"suggested_value": token}
                     ): TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD)),
                 }

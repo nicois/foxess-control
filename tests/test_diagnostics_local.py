@@ -106,7 +106,8 @@ class TestLocalGatewaySection:
     @pytest.mark.asyncio
     async def test_live_gateway_facts(self, foxess_sim: SimulatorHandle) -> None:
         section = (await _diagnostics(foxess_sim))["local_gateway"]
-        assert section["gateway_version"] == "v0.1.1-sim"
+        assert section["gateway_version"] == "v0.12.0-rc.2"
+        assert section["version_supports_control"] is True
         assert section["identity"]["model"] == "KH10"
         assert section["identity"]["verified_profile"] == "kh10-fw1.73"
         assert section["forward_mode"] == "telemetry_only"

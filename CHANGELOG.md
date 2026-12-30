@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+- **The local gateway backend now asks for an access token.** New foxess-local installs (from v0.12.0) refuse reads without one, and show the inverter's serial number only to a token. Setup and **Reconfigure → Local gateway** therefore require it. An existing entry without a token keeps reading as before, and a repair explains how to add one. Give the token the **standard** role, so local control can use it when it arrives.
+- **Diagnostics for the local gateway say whether its version is new enough for local control** (v0.12.0-rc.2 or later). The backend is still read-only.
+
 ### Fixed
 - **With an export-limit entity, the taper model no longer learns a limit before the session has set it.** Until the session's first write to the export-limit entity, the inverter's export cap is unknown, so those minutes are no longer counted as the battery falling short.
 

@@ -165,7 +165,9 @@ class TestSwitchToLocal:
         flow = _flow(
             _entry(dict(CLOUD_DATA), options={CONF_BATTERY_CAPACITY_KWH: 20.0})
         )
-        await _submit_local(flow, {CONF_LOCAL_URL: foxess_sim.url})
+        await _submit_local(
+            flow, {CONF_LOCAL_URL: foxess_sim.url, CONF_LOCAL_TOKEN: "fl_tok"}
+        )
         assert _update(flow)["options"][CONF_BATTERY_CAPACITY_KWH] == 20.0
 
     @pytest.mark.asyncio
@@ -174,7 +176,9 @@ class TestSwitchToLocal:
     ) -> None:
         foxess_sim.set(battery_capacity_kwh=41.94)
         flow = _flow(_entry(dict(CLOUD_DATA), options={"min_soc": 15}))
-        await _submit_local(flow, {CONF_LOCAL_URL: foxess_sim.url})
+        await _submit_local(
+            flow, {CONF_LOCAL_URL: foxess_sim.url, CONF_LOCAL_TOKEN: "fl_tok"}
+        )
         assert _update(flow)["options"] == {
             "min_soc": 15,
             CONF_BATTERY_CAPACITY_KWH: pytest.approx(41.94),
@@ -185,7 +189,9 @@ class TestSwitchToLocal:
         self, foxess_sim: SimulatorHandle
     ) -> None:
         flow = _flow(_entry(dict(CLOUD_DATA), title="FoxESS SIM0001"))
-        await _submit_local(flow, {CONF_LOCAL_URL: foxess_sim.url})
+        await _submit_local(
+            flow, {CONF_LOCAL_URL: foxess_sim.url, CONF_LOCAL_TOKEN: "fl_tok"}
+        )
         assert _update(flow)["title"] == "KH10 SIM0001 (local)"
 
     @pytest.mark.asyncio
@@ -193,7 +199,9 @@ class TestSwitchToLocal:
         self, foxess_sim: SimulatorHandle
     ) -> None:
         flow = _flow(_entry(dict(CLOUD_DATA), title="Garage battery"))
-        await _submit_local(flow, {CONF_LOCAL_URL: foxess_sim.url})
+        await _submit_local(
+            flow, {CONF_LOCAL_URL: foxess_sim.url, CONF_LOCAL_TOKEN: "fl_tok"}
+        )
         assert "title" not in _update(flow)
 
     @pytest.mark.asyncio
@@ -204,7 +212,9 @@ class TestSwitchToLocal:
         inverter's history onto another's entities."""
         foxess_sim.set(device_sn="OTHER0002")
         flow = _flow(_entry(dict(CLOUD_DATA)))
-        result = await _submit_local(flow, {CONF_LOCAL_URL: foxess_sim.url})
+        result = await _submit_local(
+            flow, {CONF_LOCAL_URL: foxess_sim.url, CONF_LOCAL_TOKEN: "fl_tok"}
+        )
         assert result == {"type": "abort", "reason": "wrong_inverter"}
         flow.async_update_reload_and_abort.assert_not_called()
 
@@ -302,7 +312,9 @@ class TestActiveSessionBlocksTheSwitch:
         dd = FoxESSControlData()
         dd.smart_discharge_state = MagicMock()
         flow = _flow(_entry(dict(CLOUD_DATA)), dd)
-        result = await _submit_local(flow, {CONF_LOCAL_URL: foxess_sim.url})
+        result = await _submit_local(
+            flow, {CONF_LOCAL_URL: foxess_sim.url, CONF_LOCAL_TOKEN: "fl_tok"}
+        )
         assert result == {"type": "abort", "reason": "session_active"}
         flow.async_update_reload_and_abort.assert_not_called()
 

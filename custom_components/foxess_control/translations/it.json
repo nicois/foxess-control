@@ -361,7 +361,7 @@
       },
       "local": {
         "title": "FoxESS Control — gateway locale",
-        "description": "Collegati a un gateway foxess-local nella tua rete. Lascia vuoto il token se il gateway consente l'accesso pubblico in sola lettura. Si consiglia un token con ruolo standard, così la carica e la scarica intelligenti potranno usarlo quando il controllo locale sarà disponibile.",
+        "description": "Collegati a un gateway foxess-local nella tua rete. Crea un token nell'interfaccia web del gateway (More → Settings → Access tokens). Assegnagli il ruolo standard, così la carica e la scarica intelligenti potranno usarlo quando il controllo locale sarà disponibile.",
         "data": {
           "local_url": "URL del gateway",
           "local_token": "Token di accesso"
@@ -405,6 +405,7 @@
       "ws_connect_failed": "Could not establish a WebSocket connection. Login succeeded but the real-time stream is unavailable.",
       "local_cannot_connect": "Impossibile raggiungere il gateway foxess-local. Controlla l'URL e che il gateway sia in funzione.",
       "local_invalid_auth": "Il gateway ha rifiutato il token. Controllalo e verifica che il suo ruolo sia almeno read-only.",
+      "local_token_required": "Inserisci un token di accesso. Crealo nell'interfaccia web del gateway (More → Settings → Access tokens).",
       "inverter_not_identified": "Il gateway non ha ancora identificato l'inverter. Attendi che il gateway mostri l'inverter online, poi riprova."
     }
   },
@@ -496,6 +497,10 @@
     "unowned_schedule_groups": {
       "title": "Gruppi di pianificazione non creati da questa integrazione",
       "description": "La pianificazione dell'inverter contiene questi gruppi, che questa versione di FoxESS Control non risulta aver creato:\n\n{groups}\n\nSe li ha creati nell'app FoxESS, vengono mantenuti così come sono e può ignorare questo avviso.\n\nIn caso contrario, potrebbero provenire da una versione precedente. Si ripetono ogni giorno finché non vengono rimossi: li elimini nell'app FoxESS o usi l'azione `clear_overrides`."
+    },
+    "local_token_missing": {
+      "title": "Il gateway locale richiede un token di accesso",
+      "description": "**{entry}** si collega a foxess-local senza token di accesso. Le nuove installazioni di foxess-local non lo consentono più e il numero di serie dell'inverter viene mostrato solo con un token.\n\nLa lettura continua a funzionare finché il gateway consente l'accesso pubblico. Per mantenerla, crea un token con il ruolo **standard** nell'interfaccia web del gateway (More → Settings → Access tokens), poi inseriscilo qui in **⋮ → Riconfigura → Gateway locale**."
     }
   },
   "selector": {

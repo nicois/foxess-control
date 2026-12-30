@@ -365,7 +365,7 @@
       },
       "local": {
         "title": "FoxESS Control — ローカルゲートウェイ",
-        "description": "ネットワーク上の foxess-local ゲートウェイに接続します。ゲートウェイが公開の読み取り専用アクセスを許可している場合、トークンは空欄のままにしてください。ローカル制御が利用可能になったときにスマート充電・放電で使えるよう、standard ロールのトークンを推奨します。",
+        "description": "ネットワーク上の foxess-local ゲートウェイに接続します。ゲートウェイの Web UI（More → Settings → Access tokens）でトークンを作成してください。ローカル制御が利用可能になったときにスマート充電・放電で使えるよう、standard ロールを付与してください。",
         "data": {
           "local_url": "ゲートウェイ URL",
           "local_token": "アクセストークン"
@@ -409,6 +409,7 @@
       "ws_connect_failed": "Could not establish a WebSocket connection. Login succeeded but the real-time stream is unavailable.",
       "local_cannot_connect": "foxess-local ゲートウェイに接続できません。URL とゲートウェイが動作していることを確認してください。",
       "local_invalid_auth": "ゲートウェイがトークンを拒否しました。トークンと、そのロールが read-only 以上であることを確認してください。",
+      "local_token_required": "アクセストークンを入力してください。ゲートウェイの Web UI（More → Settings → Access tokens）で作成できます。",
       "inverter_not_identified": "ゲートウェイはまだインバーターを識別していません。ゲートウェイでインバーターがオンラインと表示されるまで待ってから、もう一度お試しください。"
     }
   },
@@ -500,6 +501,10 @@
     "unowned_schedule_groups": {
       "title": "この統合が作成していないスケジュールグループ",
       "description": "インバーターのスケジュールに、このバージョンの FoxESS Control が作成した記録のない次のグループがあります。\n\n{groups}\n\nFoxESS アプリで作成したものであれば、そのまま保持されるため、この通知は無視してかまいません。\n\n心当たりがない場合は、以前のバージョンが残したものかもしれません。削除するまで毎日繰り返されます。FoxESS アプリで削除するか、`clear_overrides` アクションを使用してください。"
+    },
+    "local_token_missing": {
+      "title": "ローカルゲートウェイにはアクセストークンが必要です",
+      "description": "**{entry}** はアクセストークンなしで foxess-local に接続しています。新しくインストールした foxess-local ではこの接続は許可されず、インバーターのシリアル番号はトークンがある場合にのみ表示されます。\n\nゲートウェイが公開アクセスを許可している間は読み取りを続けられます。今後も使い続けるには、ゲートウェイの Web UI（More → Settings → Access tokens）で **standard** ロールのトークンを作成し、**⋮ → 再設定 → ローカルゲートウェイ** で入力してください。"
     }
   },
   "selector": {

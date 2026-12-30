@@ -374,7 +374,7 @@
       },
       "local": {
         "title": "FoxESS Control — local gateway",
-        "description": "Connect to a foxess-local gateway on your network. Leave the token blank if the gateway allows public read-only access. A token with the standard role is recommended so smart charge and discharge can use it once local control is available.",
+        "description": "Connect to a foxess-local gateway on your network. Create a token in the gateway's web UI (More → Settings → Access tokens). Give it the standard role, so smart charge and discharge can use it once local control is available.",
         "data": {
           "local_url": "Gateway URL",
           "local_token": "Access token"
@@ -418,6 +418,7 @@
       "ws_connect_failed": "Could not establish a WebSocket connection. Login succeeded but the real-time stream is unavailable.",
       "local_cannot_connect": "Cannot reach the foxess-local gateway. Check the URL and that the gateway is running.",
       "local_invalid_auth": "The gateway refused the token. Check it, and that its role is at least read-only.",
+      "local_token_required": "Enter an access token. Create one in the gateway's web UI (More → Settings → Access tokens).",
       "inverter_not_identified": "The gateway has not identified the inverter yet. Wait until the gateway shows the inverter online, then try again."
     }
   },
@@ -533,6 +534,10 @@
     "unowned_schedule_groups": {
       "title": "Schedule groups not made by this integration",
       "description": "The inverter's schedule has these override groups, which this version of FoxESS Control has no record of creating:\n\n{groups}\n\nIf you made them in the FoxESS app, they are kept as they are and you can ignore this notice.\n\nIf you did not, they may be left over from an earlier version. They repeat every day until removed: delete them in the FoxESS app, or use the `clear_overrides` action."
+    },
+    "local_token_missing": {
+      "title": "The local gateway needs an access token",
+      "description": "**{entry}** connects to foxess-local without an access token. New foxess-local installs no longer allow that, and the inverter's serial number is only shown to a token.\n\nReading keeps working while the gateway allows public access. To keep it working, create a token with the **standard** role in the gateway's web UI (More → Settings → Access tokens), then enter it here under **⋮ → Reconfigure → Local gateway**."
     }
   },
   "selector": {

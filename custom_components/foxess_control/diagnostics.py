@@ -171,7 +171,7 @@ async def _local_gateway_section(
     read is reported in ``error`` instead of breaking the download.
     """
     from .coordinator import FoxESSLocalCoordinator
-    from .foxess.local_client import LocalGatewayError
+    from .foxess.local_client import LocalGatewayError, supports_control
 
     if not isinstance(coordinator, FoxESSLocalCoordinator):
         return None
@@ -193,6 +193,7 @@ async def _local_gateway_section(
     section.update(
         {
             "gateway_version": config.get("version"),
+            "version_supports_control": supports_control(config.get("version")),
             "identity": {
                 "sn": identity.get("sn"),
                 "model": identity.get("model"),

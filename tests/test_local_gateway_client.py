@@ -96,6 +96,7 @@ async def test_energy_counters_and_write_budget_are_served(
         "limit": 10,
         "remaining": 10,
         "window_s": 3600,
+        "recharge_s": 360,
         "next_free_at": None,
     }
 

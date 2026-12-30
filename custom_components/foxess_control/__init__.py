@@ -16,6 +16,7 @@ from homeassistant.exceptions import (
     ConfigEntryNotReady,
     ServiceValidationError,
 )
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
@@ -1338,6 +1339,28 @@ async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
     return True
 
 
+def _report_missing_local_token(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Ask for a gateway token on an entry set up when it was optional.
+
+    The repair lasts as long as the loaded entry does: entering a token,
+    switching backend and removing the entry all unload it.
+    """
+    if entry.data.get(CONF_LOCAL_TOKEN):
+        return
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        "local_token_missing",
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="local_token_missing",
+        translation_placeholders={"entry": entry.title},
+    )
+    entry.async_on_unload(
+        lambda: ir.async_delete_issue(hass, DOMAIN, "local_token_missing")
+    )
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up FoxESS Control from a config entry."""
     try:
@@ -1533,6 +1556,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             coordinator.async_run_stream(),
             name="foxess_local_event_stream",
         )
+        _report_missing_local_token(hass, entry)
 
     entry_data = FoxESSEntryData(coordinator=coordinator, inverter=inverter)
     dd.entries[entry.entry_id] = entry_data

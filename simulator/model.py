@@ -25,6 +25,8 @@ class ScheduleGroup:
     minSocOnGrid: int = 10
     fdSoc: int = 100
     fdPwr: int = 10500
+    # Served by the foxess-local gateway only; the v0 cloud schedule has none.
+    maxSoc: int = 100
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -383,6 +385,33 @@ class InverterModel:
     local_gateway_energy: bool = True
     # Seconds between SSE snapshot events after the immediate first one.
     local_sse_interval_s: float = 5.0
+    # What ``GET /config`` reports. v0.12.0-rc.2 is the first with a schedule
+    # ``revision``, the oldest contract the write routes model.
+    local_gateway_version: str = "v0.12.0-rc.2"
+    # The role of the token presented: writes need "standard".
+    local_gateway_role: str = "standard"
+    # The write gate's answer (a problem code: write_unsupported,
+    # write_unverified, checks_failing, device_not_identified,
+    # command_in_flight), or None to accept writes.
+    local_gateway_refusal: str | None = None
+    # How a schedule write fails at the inverter: "refused" (nothing landed),
+    # "partial" (the first changed group did), "timeout" (it landed, but the
+    # read-back did not arrive).
+    local_gateway_write_fault: str | None = None
+    # False: the gateway has not read the whole table since it started, so
+    # GET /state carries no ``revision``.
+    local_gateway_schedule_read: bool = True
+    # The write budget's token bucket, per setting, in simulated time.
+    local_gateway_budget_limit: int = 10
+    local_gateway_budget_recharge_s: float = 360.0
+    local_gateway_spent: dict[str, list[datetime.datetime]] = field(
+        default_factory=dict
+    )
+    local_gateway_writes: int = 0
+    # Slot (1..8) of each enabled group of a table written through the
+    # gateway, and the fields that stay with a slot, keyed by its number.
+    local_gateway_slots: list[int] = field(default_factory=list)
+    local_gateway_slot_fields: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def fd_pwr_limit_w(self) -> int:
         """Maximum ``fdPwr`` this device accepts in a schedule group."""
@@ -898,6 +927,7 @@ class InverterModel:
             )
         ]
         self.schedule_enabled = bool(self.schedule_groups)
+        self.local_gateway_slots = []
         self.tick(0)
 
     def _fuzz(self, value: float) -> float:

@@ -163,7 +163,7 @@ When entity mode is active:
 | Field | Description |
 |---|---|
 | Gateway URL | The gateway's address, e.g. `http://foxess.local:18080`. A trailing `/api/v1` is accepted. |
-| Access token | A token from the gateway's web UI (**More → Settings → Access tokens**). Leave blank if the gateway allows public read-only access. A **standard**-role token is recommended, so local control can use it when it arrives. Pasting the `Bearer …` form is fine. |
+| Access token | A token from the gateway's web UI (**More → Settings → Access tokens**). Required: new foxess-local installs refuse reads without one, and the inverter's serial number is only shown to a token. Give it the **standard** role, so local control can use it when it arrives. Pasting the `Bearer …` form is fine. |
 
 The integration checks the gateway by reading its live state. The inverter must be identified by the gateway (connected at least once), because its serial number becomes the entry's identity. The gateway's battery capacity pre-fills the **Battery Capacity** option.
 

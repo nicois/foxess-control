@@ -361,7 +361,7 @@
       },
       "local": {
         "title": "FoxESS Control — passerelle locale",
-        "description": "Connectez-vous à une passerelle foxess-local de votre réseau. Laissez le jeton vide si la passerelle autorise l'accès public en lecture seule. Un jeton avec le rôle standard est recommandé pour que la charge et la décharge intelligentes puissent l'utiliser dès que le contrôle local sera disponible.",
+        "description": "Connectez-vous à une passerelle foxess-local de votre réseau. Créez un jeton dans l'interface web de la passerelle (More → Settings → Access tokens). Donnez-lui le rôle standard pour que la charge et la décharge intelligentes puissent l'utiliser dès que le contrôle local sera disponible.",
         "data": {
           "local_url": "URL de la passerelle",
           "local_token": "Jeton d'accès"
@@ -405,6 +405,7 @@
       "ws_connect_failed": "Could not establish a WebSocket connection. Login succeeded but the real-time stream is unavailable.",
       "local_cannot_connect": "Impossible de joindre la passerelle foxess-local. Vérifiez l'URL et que la passerelle fonctionne.",
       "local_invalid_auth": "La passerelle a refusé le jeton. Vérifiez-le, ainsi que son rôle (au moins read-only).",
+      "local_token_required": "Saisissez un jeton d'accès. Créez-le dans l'interface web de la passerelle (More → Settings → Access tokens).",
       "inverter_not_identified": "La passerelle n'a pas encore identifié l'onduleur. Attendez qu'elle affiche l'onduleur en ligne, puis réessayez."
     }
   },
@@ -496,6 +497,10 @@
     "unowned_schedule_groups": {
       "title": "Groupes de planification non créés par cette intégration",
       "description": "La planification de l'onduleur contient ces groupes, que cette version de FoxESS Control n'a pas enregistrés comme siens :\n\n{groups}\n\nSi vous les avez créés dans l'application FoxESS, ils sont conservés tels quels et vous pouvez ignorer cet avis.\n\nSinon, ils proviennent peut-être d'une version antérieure. Ils se répètent chaque jour jusqu'à leur suppression : supprimez-les dans l'application FoxESS ou utilisez l'action `clear_overrides`."
+    },
+    "local_token_missing": {
+      "title": "La passerelle locale nécessite un jeton d'accès",
+      "description": "**{entry}** se connecte à foxess-local sans jeton d'accès. Les nouvelles installations de foxess-local ne l'autorisent plus, et le numéro de série de l'onduleur n'est affiché qu'avec un jeton.\n\nLa lecture fonctionne tant que la passerelle autorise l'accès public. Pour que cela continue, créez un jeton avec le rôle **standard** dans l'interface web de la passerelle (More → Settings → Access tokens), puis saisissez-le ici sous **⋮ → Reconfigurer → Passerelle locale**."
     }
   },
   "selector": {

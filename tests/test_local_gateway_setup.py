@@ -46,7 +46,7 @@ def _hass() -> MagicMock:
     return hass
 
 
-def _entry(url: str, token: str = "") -> MagicMock:
+def _entry(url: str, token: str = "fl_tok") -> MagicMock:
     entry = MagicMock()
     entry.entry_id = "local1"
     entry.data = {
@@ -144,6 +144,38 @@ class TestSetup:
         with pytest.raises(ConfigEntryNotReady, match="unreachable"):
             await _setup(hass, entry)
         entry.async_create_background_task.assert_not_called()
+
+
+class TestMissingToken:
+    """An entry made while the token was optional keeps reading, and is told
+    what will stop working."""
+
+    @pytest.mark.asyncio
+    async def test_repair_lasts_until_the_entry_is_unloaded(
+        self, foxess_sim: SimulatorHandle
+    ) -> None:
+        hass = _hass()
+        entry = _entry(foxess_sim.url, token="")
+        with patch("custom_components.foxess_control.ir") as registry:
+            assert await _setup(hass, entry) is True
+            created = registry.async_create_issue.call_args
+            assert created.args[1:] == (DOMAIN, "local_token_missing")
+            registry.async_delete_issue.assert_not_called()
+            for call in entry.async_on_unload.call_args_list:
+                call.args[0]()
+            registry.async_delete_issue.assert_called_once_with(
+                hass, DOMAIN, "local_token_missing"
+            )
+        _close_stream_coroutines(entry)
+
+    @pytest.mark.asyncio
+    async def test_no_repair_with_a_token(self, foxess_sim: SimulatorHandle) -> None:
+        hass = _hass()
+        entry = _entry(foxess_sim.url)
+        with patch("custom_components.foxess_control.ir") as registry:
+            assert await _setup(hass, entry) is True
+            registry.async_create_issue.assert_not_called()
+        _close_stream_coroutines(entry)
 
 
 class TestReadOnlyBoundary:
