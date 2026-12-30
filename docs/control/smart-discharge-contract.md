@@ -924,6 +924,23 @@ absorbs transient adapter failures (single API timeout, brief DNS
 outage) without aborting the session. Persistent failures abort to
 self-use to satisfy C-024 (safe state on failure).
 
+Two outcomes bypass the breaker. *Write budget exhausted*: the write was not
+made; keep `last_power_w` at the previous value, mark pacing as paused and
+try again next tick. *Control refused*: retrying cannot help; end the session
+as in §8.2 steps 1–3, without replay.
+
+### 8.0 Rationed writes
+
+If the adapter reports a write budget, compare the writes left with a reserve
+before each write (D-076):
+
+| Write | Needs more than |
+|---|---|
+| Power adjustment; resuming from suspension | 2 |
+| The same, while power is below the C-001 floor | 1 |
+| Starting a deferred session | 1 |
+| Suspending or ending the session | nothing: always attempted |
+
 ### 8.1 Tier 1 — open circuit breaker
 
 After **3 consecutive adapter errors**

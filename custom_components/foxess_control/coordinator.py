@@ -29,6 +29,7 @@ if TYPE_CHECKING:
 
     from .foxess.inverter import Inverter
     from .foxess.local_client import FoxESSLocalClient
+    from .local_backend import LocalScheduleBackend
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -1065,6 +1066,7 @@ class FoxESSLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         client: FoxESSLocalClient,
         update_interval_seconds: int,
         *,
+        backend: LocalScheduleBackend | None = None,
         stream_idle_timeout_s: float = 20.0,
         reconnect_delay_s: float = 5.0,
         max_reconnect_delay_s: float = 60.0,
@@ -1076,6 +1078,7 @@ class FoxESSLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             update_interval=datetime.timedelta(seconds=update_interval_seconds),
         )
         self.client = client
+        self._backend = backend
         self.stream_connected = False
         self.last_stream_error: str | None = None
         self._last_event_id: int | None = None
@@ -1090,6 +1093,9 @@ class FoxESSLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             state = await self.client.get_state()
         except LocalGatewayError as err:
             raise UpdateFailed(f"Local gateway [{err.code}]: {err}") from err
+        if self._backend is not None:
+            self._backend.observe_state(state)
+            await self._backend.async_retry_cleanup()
         return map_state(state)
 
     def _overlay(self, values: dict[str, Any]) -> None:
@@ -1115,6 +1121,8 @@ class FoxESSLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if name == "snapshot":
             self._overlay(map_snapshot_event(payload))
         elif name == "config" and isinstance(payload.get("state"), dict):
+            if self._backend is not None:
+                self._backend.observe_state(payload["state"])
             self._overlay(map_state(payload["state"]))
         elif name == "connection":
             self._overlay({"_gateway_online": payload.get("state") == "online"})

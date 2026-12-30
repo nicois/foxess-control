@@ -2,11 +2,16 @@
 
 ## Unreleased
 
+### Added
+- **Control through the local gateway (beta).** `smart_charge`, `smart_discharge`, `force_charge`, `force_discharge`, `feedin`, `backup`, `clear_overrides` and `disable_scheduler` now work with a foxess-local gateway, without the FoxESS Cloud. This needs foxess-local v0.12.0-rc.3 or later and an access token with the **standard** role. It has been tested against a simulator, not yet on a real inverter. Your own schedule groups are kept exactly as they are, even if you change them while a session is running. foxess-local decides which inverters it can write to; if it refuses, a repair says why and what to do.
+- **Smart sessions respect the gateway's write limit.** foxess-local allows a limited number of schedule changes. Sessions keep the last 2 to suspend and end safely, and pause power adjustments until more are available. The card shows the pause and when it ends.
+
 ### Changed
-- **The local gateway backend now asks for an access token.** New foxess-local installs (from v0.12.0) refuse reads without one, and show the inverter's serial number only to a token. Setup and **Reconfigure → Local gateway** therefore require it. An existing entry without a token keeps reading as before, and a repair explains how to add one. Give the token the **standard** role, so local control can use it when it arrives.
-- **Diagnostics for the local gateway say whether its version is new enough for local control** (v0.12.0-rc.3 or later), and show the maximum schedule power it reports. The backend is still read-only.
+- **The local gateway backend now asks for an access token.** New foxess-local installs (from v0.12.0) refuse reads without one, and show the inverter's serial number only to a token. Setup and **Reconfigure → Local gateway** therefore require it. An existing entry without a token keeps reading as before, and a repair explains how to add one. Give the token the **standard** role: the actions need it.
+- **Diagnostics for the local gateway say whether its version is new enough for local control** (v0.12.0-rc.3 or later), and show the maximum schedule power it reports.
 
 ### Fixed
+- **A feed-in target survives a reset of the inverter's energy counter.** If the lifetime feed-in counter started again from zero during a session, the exported amount became negative and the session never reached its target. It now continues from the amount already exported.
 - **With an export-limit entity, the taper model no longer learns a limit before the session has set it.** Until the session's first write to the export-limit entity, the inverter's export cap is unknown, so those minutes are no longer counted as the battery falling short.
 
 ## 1.0.24-beta.1

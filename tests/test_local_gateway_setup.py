@@ -1,21 +1,21 @@
-"""Local gateway backend: integration setup and the read-only boundary.
+"""Local gateway backend: integration setup.
 
-Phase 1 of the local backend is read-only: setup builds the
-``FoxESSLocalCoordinator`` (no cloud ``Inverter``) and starts its event
-stream; every control service refuses with a translated, explanatory
-error instead of crashing on the absent inverter (C-020).
+Setup builds the ``FoxESSLocalCoordinator`` and, in place of the cloud
+``Inverter``, the ``LocalScheduleBackend``, and starts the event stream.
 """
 
 from __future__ import annotations
 
+import asyncio
+import threading
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import aiohttp
 import pytest
-from homeassistant.exceptions import ConfigEntryNotReady, ServiceValidationError
+from homeassistant.exceptions import ConfigEntryNotReady
 
-from custom_components.foxess_control import _get_inverter, async_setup_entry
+from custom_components.foxess_control import async_setup_entry
 from custom_components.foxess_control.const import (
     BACKEND_LOCAL,
     CONF_BACKEND,
@@ -29,6 +29,7 @@ from custom_components.foxess_control.domain_data import (
     FoxESSControlData,
     FoxESSEntryData,
 )
+from custom_components.foxess_control.local_backend import LocalScheduleBackend
 
 if TYPE_CHECKING:
     from tests.conftest import SimulatorHandle
@@ -36,6 +37,11 @@ if TYPE_CHECKING:
 
 def _hass() -> MagicMock:
     hass = MagicMock()
+    loop = asyncio.get_running_loop()
+    hass.loop = loop
+    hass.loop_thread_id = threading.get_ident()
+    hass.async_add_executor_job = lambda fn, *a: loop.run_in_executor(None, fn, *a)
+    hass.async_create_task = lambda coro, **_: loop.create_task(coro)
     hass.config_entries.async_forward_entry_setups = AsyncMock()
     store = MagicMock()
     store.async_load = AsyncMock(return_value={})
@@ -77,6 +83,13 @@ async def _setup(hass: MagicMock, entry: MagicMock) -> bool:
                 return_value=session,
             ),
             patch("homeassistant.helpers.frame.report_usage"),
+            patch(
+                "custom_components.foxess_control._schedule_ownership.Store",
+                return_value=MagicMock(
+                    async_load=AsyncMock(return_value={}), async_save=AsyncMock()
+                ),
+            ),
+            patch("custom_components.foxess_control.local_backend.ir"),
             patch("custom_components.foxess_control.FoxESSClient") as cloud_client,
             patch(
                 "custom_components.foxess_control._register_card_frontend",
@@ -116,7 +129,9 @@ class TestSetup:
         assert await _setup(hass, entry) is True
 
         entry_data: FoxESSEntryData = hass.data[DOMAIN].entries["local1"]
-        assert entry_data.inverter is None
+        assert isinstance(entry_data.inverter, LocalScheduleBackend)
+        assert entry_data.inverter.device_type == "KH10"
+        assert hass.data[DOMAIN].config.max_power_w == 10500
         coordinator = entry_data.coordinator
         assert isinstance(coordinator, FoxESSLocalCoordinator)
         assert coordinator.client.base_url == f"{foxess_sim.url}/api/v1"
@@ -178,35 +193,13 @@ class TestMissingToken:
         _close_stream_coroutines(entry)
 
 
-class TestReadOnlyBoundary:
-    def test_control_services_refuse_on_the_local_backend(self) -> None:
-        hass = MagicMock()
-        entry = _entry("http://gateway:18080")
-        hass.config_entries.async_get_entry = MagicMock(return_value=entry)
-        dd = FoxESSControlData()
-        dd.entries["local1"] = FoxESSEntryData(coordinator=MagicMock(), inverter=None)
-        hass.data = {DOMAIN: dd}
-
-        with pytest.raises(ServiceValidationError) as excinfo:
-            _get_inverter(hass)
-        assert excinfo.value.translation_key == "local_control_unavailable"
-
-
-class TestSessionsPersistedByTheOtherBackend:
-    """An entry switched to local can find smart sessions that were
-    persisted while it was on the cloud (a reload keeps them for recovery).
-    The local backend cannot control the inverter yet, so recovery must
-    drop them rather than crash setup on the missing inverter."""
-
+class TestSessionsPersistedBefore:
     @pytest.mark.asyncio
-    @pytest.mark.parametrize(
-        ("end_hour", "end_minute"),
-        [(23, 59), (0, 0)],
-        ids=["window_still_open", "window_passed"],
-    )
-    async def test_setup_succeeds_and_the_sessions_are_dropped(
-        self, foxess_sim: SimulatorHandle, end_hour: int, end_minute: int
+    async def test_a_session_without_its_group_is_dropped(
+        self, foxess_sim: SimulatorHandle
     ) -> None:
+        """An entry switched from the cloud can find a session that is no
+        longer on the inverter."""
         import datetime
 
         noon = datetime.datetime(2026, 11, 19, 12, 0, tzinfo=datetime.UTC)
@@ -214,8 +207,10 @@ class TestSessionsPersistedByTheOtherBackend:
             "date": "2026-11-19",
             "start_hour": 0,
             "start_minute": 0,
-            "end_hour": end_hour,
-            "end_minute": end_minute,
+            "end_hour": 23,
+            "end_minute": 59,
+            "charging_started": True,
+            "discharging_started": True,
         }
         hass = _hass()
         store = hass.data[DOMAIN].store
@@ -228,63 +223,26 @@ class TestSessionsPersistedByTheOtherBackend:
             assert await _setup(hass, entry) is True
         _close_stream_coroutines(entry)
 
-        store.async_save.assert_awaited()
         saved = store.async_save.await_args.args[0]
         assert "smart_charge" not in saved
         assert "smart_discharge" not in saved
 
 
-class TestDeferredSmartDischargeIsRefused:
-    """Regression: a smart discharge that would start *deferred* skipped the
-    only ``_get_inverter`` call (it sits in the start-now branch), so on the
-    read-only local backend it was accepted: a session was recorded,
-    listeners attached with no inverter, and the session persisted. The
-    refusal must come from the service call, before any state changes, so
-    an automation sees it (C-020)."""
-
+class TestCloudLoginKeptForSwitchingBack:
     @pytest.mark.asyncio
-    async def test_refused_before_any_session_state(self) -> None:
-        import datetime
+    async def test_no_cloud_stream_on_a_local_entry(
+        self, foxess_sim: SimulatorHandle
+    ) -> None:
+        """It would overwrite the gateway's live values with the cloud's."""
+        from custom_components.foxess_control import _should_start_realtime_ws
 
-        from custom_components.foxess_control import _register_services
-        from tests.conftest import _get_handler
-        from tests.test_services import _make_call, _make_hass
-
-        # Same shape as TestHandleSmartDischarge's deferral case: a long
-        # window and moderate SoC defer the start.
-        hass = _make_hass(
-            battery_capacity_kwh=10.0,
-            coordinator_data={"SoC": 80.0, "loadsPower": 0.0, "pvPower": 0.0},
-        )
-        dd: FoxESSControlData = hass.data[DOMAIN]
-        dd.entries["entry1"].inverter = None
-        hass.config_entries.async_get_entry.return_value.data = {
-            CONF_BACKEND: BACKEND_LOCAL
-        }
-        _register_services(hass)
-        handler = _get_handler(hass, "smart_discharge")
-        listeners = "custom_components.foxess_control.smart_battery.listeners"
-
-        with (
-            patch(
-                f"{listeners}.dt_util.now",
-                return_value=datetime.datetime(2026, 4, 7, 17, 0, 0),
-            ),
-            patch(f"{listeners}.async_track_point_in_time", return_value=MagicMock()),
-            patch(f"{listeners}.async_track_time_interval", return_value=MagicMock()),
-            pytest.raises(ServiceValidationError) as excinfo,
-        ):
-            await handler(
-                _make_call(
-                    {
-                        "start_time": datetime.time(17, 0),
-                        "end_time": datetime.time(20, 0),
-                        "min_soc": 10,
-                    }
-                )
-            )
-
-        assert excinfo.value.translation_key == "local_control_unavailable"
-        assert dd.smart_discharge_state is None
-        store: Any = dd.store
-        store.async_save.assert_not_awaited()
+        hass = _hass()
+        entry = _entry(foxess_sim.url)
+        entry.data["web_username"] = "user"
+        entry.data["web_password"] = "hash"
+        entry.options = {"ws_mode": "always"}
+        hass.config_entries.async_get_entry = MagicMock(return_value=entry)
+        assert await _setup(hass, entry) is True
+        _close_stream_coroutines(entry)
+        assert _should_start_realtime_ws(hass) is False
+        assert hass.data[DOMAIN].web_session is None

@@ -365,7 +365,7 @@
       },
       "local": {
         "title": "FoxESS Control — ローカルゲートウェイ",
-        "description": "ネットワーク上の foxess-local ゲートウェイに接続します。ゲートウェイの Web UI（More → Settings → Access tokens）でトークンを作成してください。ローカル制御が利用可能になったときにスマート充電・放電で使えるよう、standard ロールを付与してください。",
+        "description": "ネットワーク上の foxess-local ゲートウェイに接続します。ゲートウェイの Web UI（More → Settings → Access tokens）でトークンを作成してください。スマート充電・スマート放電などのアクションには standard ロールが必要です。read-only トークンではセンサーのみ利用できます。",
         "data": {
           "local_url": "ゲートウェイ URL",
           "local_token": "アクセストークン"
@@ -382,7 +382,7 @@
       },
       "reconfigure_local": {
         "title": "ローカルゲートウェイ（foxess-local）",
-        "description": "ネットワーク上の foxess-local ゲートウェイ経由でこのインバーターに接続します。エンティティ、履歴、ダッシュボード、設定は保持され、元に戻せるようクラウドの認証情報も保持されます。ローカルバックエンドではスマート充電・放電はまだ利用できません。",
+        "description": "ネットワーク上の foxess-local ゲートウェイ経由でこのインバーターに接続します。エンティティ、履歴、ダッシュボード、設定は保持され、元に戻せるようクラウドの認証情報も保持されます。制御には standard ロールのトークンと foxess-local v0.12.0-rc.3 以降が必要です。",
         "data": {
           "local_url": "ゲートウェイ URL",
           "local_token": "アクセストークン"
@@ -469,8 +469,17 @@
     "schedule_conflict": {
       "message": "新しい {new_mode} の時間帯が、既存の {existing_mode} オーバーライド ({time_range}) と競合しています。"
     },
-    "local_control_unavailable": {
-      "message": "ローカルゲートウェイではまだ制御を利用できません。現在このバックエンドはセンサーのみを提供します。スマート充電・放電や強制モードには FoxESS Cloud または foxess_modbus バックエンドを使用してください。"
+    "local_no_place": {
+      "message": "インバーターのスケジュールにこの時間帯を入れる場所がありません: {error}。"
+    },
+    "local_control_refused": {
+      "message": "foxess-local がインバーターの制御を拒否しました: {error}"
+    },
+    "local_write_budget": {
+      "message": "foxess-local の書き込み上限に達しました。次の変更は {time} に可能です。"
+    },
+    "local_gateway_error": {
+      "message": "foxess-local は変更できませんでした: {error}"
     }
   },
   "issues": {
@@ -501,6 +510,34 @@
     "unowned_schedule_groups": {
       "title": "この統合が作成していないスケジュールグループ",
       "description": "インバーターのスケジュールに、このバージョンの FoxESS Control が作成した記録のない次のグループがあります。\n\n{groups}\n\nFoxESS アプリで作成したものであれば、そのまま保持されるため、この通知は無視してかまいません。\n\n心当たりがない場合は、以前のバージョンが残したものかもしれません。削除するまで毎日繰り返されます。FoxESS アプリで削除するか、`clear_overrides` アクションを使用してください。"
+    },
+    "local_gateway_too_old": {
+      "title": "foxess-local が古すぎてインバーターを制御できません",
+      "description": "{reason}\n\nセンサーは引き続き動作します。foxess-local を更新してから、もう一度お試しください。"
+    },
+    "local_write_unsupported": {
+      "title": "foxess-local はこのインバーターを制御できません",
+      "description": "foxess-local は **{model}** でこの設定を書き込む方法を認識していません:\n\n`{reason}`\n\nセンサーは引き続き動作します。制御には FoxESS Cloud または foxess_modbus バックエンドを使用してください。"
+    },
+    "local_write_unverified": {
+      "title": "foxess-local はこのインバーターの制御について未検証です",
+      "description": "foxess-local は、このファームウェアの **{model}** でのスケジュール書き込みを確認していません:\n\n`{reason}`\n\n設置業者は foxess-local で未検証の書き込みを許可できます。いずれの場合もセンサーは動作します。"
+    },
+    "local_checks_failing": {
+      "title": "foxess-local 自身のチェックにより書き込みが停止されています",
+      "description": "チェックの結果、foxess-local がこのインバーターを正しく読み取れていない可能性があるため、すべての書き込みを拒否しています:\n\n`{reason}`\n\nfoxess-local の Web UI の互換性ページを確認してください。"
+    },
+    "local_token_role": {
+      "title": "アクセストークンではインバーターを制御できません",
+      "description": "アクセストークンが原因で foxess-local が変更を拒否しました:\n\n`{reason}`\n\nfoxess-local の Web UI（More → Settings → Access tokens）で **standard** ロールのトークンを作成し、**⋮ → 再設定 → ローカルゲートウェイ** で入力してください。"
+    },
+    "local_power_refused": {
+      "title": "インバーターがスケジュール変更を拒否しました",
+      "description": "**{model}** がスケジュール変更を拒否しました。foxess-local はこのモデルが受け付ける最大電力を把握していないため、名前から **{power} W** と仮定しましたが、高すぎる可能性があります。\n\n再発する場合は、統合のオプションで **インバーター出力** を低く設定してください。"
+    },
+    "local_group_left": {
+      "title": "スケジュールグループを削除できませんでした",
+      "description": "次のグループは FoxESS Control が終了済みのセッションのために作成したものですが、foxess-local が削除を拒否しています:\n\n{groups}\n\n削除されるまで毎日繰り返されます。削除は毎分再試行されます。FoxESS アプリまたは foxess-local で削除することもできます。"
     },
     "local_token_missing": {
       "title": "ローカルゲートウェイにはアクセストークンが必要です",

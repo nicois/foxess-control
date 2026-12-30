@@ -11,7 +11,7 @@ through C-011.
 
 from __future__ import annotations
 
-import datetime  # noqa: TC003 — used at runtime by adapters
+import datetime
 import logging
 from typing import TYPE_CHECKING, Any
 
@@ -35,10 +35,21 @@ from .const import (
     DOMAIN,
 )
 from .foxess import Inverter, WorkMode
+from .foxess.local_client import (
+    GatewayBudgetError,
+    GatewayRefusedError,
+    LocalGatewayError,
+)
+from .smart_battery.adapter import (
+    ControlRefusedError,
+    WriteBudget,
+    WriteBudgetExhaustedError,
+)
 from .smart_battery.algorithms import (
     DISCHARGE_SAFETY_FACTOR,
     compute_safe_schedule_end,
 )
+from .smart_battery.const import WRITE_RESERVE
 from .smart_battery.logging import record_operational_error
 from .smart_battery.reconcile import CommandKind
 
@@ -48,6 +59,7 @@ if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
     from .foxess.inverter import ScheduleGroup
+    from .local_backend import ControlBackend, LocalScheduleBackend
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -425,6 +437,27 @@ def _is_expired(group: ScheduleGroup) -> bool:
     return group_end <= current
 
 
+def schedule_conflict_error(
+    new_mode: str, group: ScheduleGroup | dict[str, Any]
+) -> ServiceValidationError:
+    """The refusal of a window that overlaps *group*, which is not ours."""
+    time_range = (
+        f"{group['startHour']:02d}:{group['startMinute']:02d}"
+        f"-{group['endHour']:02d}:{group['endMinute']:02d}"
+    )
+    return ServiceValidationError(
+        f"New {new_mode} window conflicts with existing "
+        f"{group.get('workMode')} override ({time_range})",
+        translation_domain=DOMAIN,
+        translation_key="schedule_conflict",
+        translation_placeholders={
+            "new_mode": new_mode,
+            "existing_mode": group.get("workMode", "?"),
+            "time_range": time_range,
+        },
+    )
+
+
 def _merge_with_existing(
     inverter: Inverter,
     new_group: ScheduleGroup,
@@ -459,24 +492,7 @@ def _merge_with_existing(
                     "Force-removing conflicting %s group", group.get("workMode")
                 )
                 continue
-            conflict_range = (
-                f"{group['startHour']:02d}:{group['startMinute']:02d}"
-                f"-{group['endHour']:02d}:{group['endMinute']:02d}"
-            )
-            raise ServiceValidationError(
-                f"New {work_mode.value} window conflicts with existing "
-                f"{group.get('workMode')} override ({conflict_range})",
-                translation_domain=DOMAIN,
-                translation_key="schedule_conflict",
-                translation_placeholders={
-                    "new_mode": work_mode.value,
-                    "existing_mode": group.get("workMode", "?"),
-                    "time_range": (
-                        f"{group['startHour']:02d}:{group['startMinute']:02d}"
-                        f"-{group['endHour']:02d}:{group['endMinute']:02d}"
-                    ),
-                },
-            )
+            raise schedule_conflict_error(work_mode.value, group)
         kept.append(group)
 
     kept.append(new_group)
@@ -488,7 +504,7 @@ def _build_override_group(
     now: datetime.datetime,
     end: datetime.datetime,
     work_mode: WorkMode,
-    inverter: Inverter,
+    inverter: ControlBackend,
     min_soc_on_grid: int,
     fd_soc: int,
     fd_pwr: int | None = None,
@@ -510,8 +526,49 @@ def _build_override_group(
     }
 
 
+async def async_check_group(
+    hass: HomeAssistant,
+    inverter: ControlBackend,
+    group: ScheduleGroup,
+    force: bool,
+) -> None:
+    """Raise if *group* conflicts with the inverter's schedule."""
+    from .local_backend import LocalScheduleBackend
+
+    if isinstance(inverter, LocalScheduleBackend):
+        await inverter.async_check_place(dict(group), force=force)
+        return
+    mode = WorkMode(group["workMode"])
+    await hass.async_add_executor_job(
+        _merge_with_existing, inverter, group, mode, force
+    )
+
+
+async def async_write_group(
+    hass: HomeAssistant,
+    inverter: ControlBackend,
+    group: ScheduleGroup,
+    force: bool,
+) -> list[ScheduleGroup]:
+    """Put *group* on the inverter in place of ours of the same mode.
+
+    Returns the groups for the session's adapter to go on from.
+    """
+    from .local_backend import LocalScheduleBackend
+
+    if isinstance(inverter, LocalScheduleBackend):
+        placed = await inverter.async_place(dict(group), force=force)
+        return [placed]  # type: ignore[list-item]
+    mode = WorkMode(group["workMode"])
+    groups = await hass.async_add_executor_job(
+        _merge_with_existing, inverter, group, mode, force
+    )
+    await hass.async_add_executor_job(inverter.set_schedule, groups, group)
+    return groups
+
+
 def _remove_mode_from_schedule(
-    inverter: Inverter,
+    inverter: ControlBackend,
     mode: WorkMode,
     min_soc_on_grid: int,
 ) -> bool:
@@ -520,6 +577,11 @@ def _remove_mode_from_schedule(
     Returns whether an enabled group of *mode* that is not ours remains, in
     which case the inverter may rightly go on reporting that mode.
     """
+    from .local_backend import LocalScheduleBackend
+
+    if isinstance(inverter, LocalScheduleBackend):
+        # The gateway has no Min SoC outside a group to put back.
+        return inverter.remove_mode(mode)
     schedule = inverter.get_schedule()
     raw_groups = schedule.get("groups", [])
     _LOGGER.debug(
@@ -612,6 +674,10 @@ class FoxESSCloudAdapter:
     def get_max_power_w(self) -> int:
         return self._inverter.max_power_w
 
+    def write_budget(self) -> WriteBudget | None:
+        """The FoxESS cloud rations requests, not schedule writes."""
+        return None
+
     def set_groups(self, groups: list[ScheduleGroup]) -> None:
         """Seed the cached groups (from initial service handler write)."""
         self._groups = list(groups)
@@ -644,6 +710,17 @@ class FoxESSCloudAdapter:
             safety_factor=DISCHARGE_SAFETY_FACTOR,
         )
 
+    def _show_horizon(
+        self, hass: HomeAssistant, mode: WorkMode, end: datetime.datetime
+    ) -> None:
+        """Surface the horizon in session state for the Lovelace card."""
+        if mode == WorkMode.FORCE_DISCHARGE and end != self._end:
+            from .smart_battery.domain_data import get_domain_data
+
+            ds = get_domain_data(hass, DOMAIN).smart_discharge_state
+            if ds is not None:
+                ds["schedule_horizon"] = end.isoformat()
+
     async def apply_mode(
         self,
         hass: HomeAssistant,
@@ -659,14 +736,7 @@ class FoxESSCloudAdapter:
         this horizon and reverts to self-use.
         """
         safe_end = self._safe_end(mode, power_w, fd_soc)
-
-        # Surface the horizon in session state for the Lovelace card
-        if mode == WorkMode.FORCE_DISCHARGE and safe_end != self._end:
-            from .smart_battery.domain_data import get_domain_data
-
-            ds = get_domain_data(hass, DOMAIN).smart_discharge_state
-            if ds is not None:
-                ds["schedule_horizon"] = safe_end.isoformat()
+        self._show_horizon(hass, mode, safe_end)
 
         # Fast path: mutate fdPwr and end time in cached groups
         if self._groups:
@@ -863,6 +933,131 @@ class FoxESSCloudAdapter:
             self._on_session_started_cb(session_type)
 
 
+# How far the end of a group on the gateway may be from the safe horizon
+# before it is worth a write.  The horizon moves every minute, because the
+# battery does; it holds a 1.5 times margin, so a few minutes late is safe.
+_HORIZON_TOLERANCE = datetime.timedelta(minutes=5)
+# An earlier end is safe too, until the group is about to run out.
+_HORIZON_RENEWAL = datetime.timedelta(minutes=10)
+
+
+class FoxESSLocalAdapter(FoxESSCloudAdapter):
+    """InverterAdapter for schedule control through foxess-local (D-075).
+
+    Every tick merges into the table the inverter holds rather than
+    rewriting the one the session began with, and writes only what matters:
+    the gateway rations writes.
+    """
+
+    def __init__(self, *, backend: LocalScheduleBackend, **kwargs: Any) -> None:
+        # The methods that use it as an ``Inverter`` are all overridden.
+        super().__init__(inverter=backend, **kwargs)  # type: ignore[arg-type]
+        self._backend = backend
+
+    def write_budget(self) -> WriteBudget | None:
+        return self._backend.write_budget()
+
+    def _end_of(self, group: ScheduleGroup) -> datetime.datetime:
+        return self._end.replace(
+            hour=group["endHour"],
+            minute=group["endMinute"],
+            second=0,
+            microsecond=0,
+        )
+
+    def _keep_as_is(
+        self, held: ScheduleGroup, power_w: int, wanted_end: datetime.datetime
+    ) -> bool:
+        """Whether the group on the inverter still does what is wanted."""
+        if held["fdPwr"] != min(power_w, self._backend.max_power_w):
+            return False
+        if not self._backend.holds(dict(held)):
+            return False
+        end = self._end_of(held)
+        if end > wanted_end + _HORIZON_TOLERANCE:
+            return False
+        # The mapper may have ended it a minute early beside another window.
+        if end >= wanted_end - datetime.timedelta(minutes=1):
+            return True
+        if end - dt_util.now() > _HORIZON_RENEWAL:
+            return True
+        # Due for renewal.  If it runs out first the inverter falls back to
+        # self-use, and the next write brings it back.
+        budget = self._backend.write_budget()
+        return budget is not None and budget.remaining <= WRITE_RESERVE
+
+    async def apply_mode(
+        self,
+        hass: HomeAssistant,
+        mode: WorkMode,
+        power_w: int | None = None,
+        fd_soc: int = 11,
+    ) -> None:
+        if mode == WorkMode.SELF_USE:
+            # Within a session: nothing forced for now.
+            forced = WorkMode(
+                self._groups[-1]["workMode"]
+                if self._groups
+                else WorkMode.FORCE_DISCHARGE
+            )
+            await self._remove(hass, forced)
+            return
+
+        power = power_w if power_w is not None else self.get_max_power_w()
+        safe_end = self._safe_end(mode, power, fd_soc)
+        held = self._groups[-1] if self._groups else None
+        if held is not None and self._keep_as_is(held, power, safe_end):
+            self._show_horizon(hass, mode, min(self._end_of(held), self._end))
+            return
+        start = (
+            self._end.replace(hour=held["startHour"], minute=held["startMinute"])
+            if held is not None
+            else max(self._start, dt_util.now())
+        )
+        group = _build_override_group(
+            start,
+            safe_end,
+            mode,
+            self._backend,
+            self._min_soc_on_grid,
+            fd_soc,
+            fd_pwr=power,
+            api_min_soc=self._api_min_soc,
+        )
+        try:
+            self._groups = await async_write_group(
+                hass, self._backend, group, self._force
+            )
+        except LocalGatewayError as err:
+            raise _session_error(err) from err
+        self._show_horizon(hass, mode, safe_end)
+        _record_commanded_mode(hass, mode, start=start, until=safe_end)
+
+    async def _remove(self, hass: HomeAssistant, mode: WorkMode) -> None:
+        try:
+            users_remain = await self._backend.async_remove(mode)
+        except LocalGatewayError as err:
+            raise _session_error(err) from err
+        if users_remain:
+            _forget_commanded_mode(hass)
+        else:
+            _record_commanded_mode(hass, mode, kind=CommandKind.REMOVE)
+        self._groups = []
+
+    async def remove_override(self, hass: HomeAssistant, mode: WorkMode) -> None:
+        await self._remove(hass, mode)
+        await async_handback_after_teardown(hass, self._backend)
+
+
+def _session_error(err: LocalGatewayError) -> Exception:
+    """What a gateway failure means to the brand-agnostic listeners."""
+    if isinstance(err, GatewayBudgetError):
+        return WriteBudgetExhaustedError(str(err))
+    if isinstance(err, GatewayRefusedError):
+        return ControlRefusedError(str(err))
+    return err
+
+
 def _entity_service_domain(entity_id: str, default: str) -> str:
     """Derive service domain from entity ID (input_select → input_select)."""
     prefix = entity_id.split(".", 1)[0]
@@ -980,6 +1175,10 @@ class FoxESSEntityAdapter:
 
     def get_max_power_w(self) -> int:
         return self._max_power_w
+
+    def write_budget(self) -> WriteBudget | None:
+        """Entity writes are not rationed."""
+        return None
 
     def _log_first_write(
         self, entity_id: str, action: str, value: Any, error: Exception | None = None

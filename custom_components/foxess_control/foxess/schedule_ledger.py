@@ -66,6 +66,9 @@ class ScheduleLedger:
         self.now: Callable[[], datetime.datetime] = datetime.datetime.now
         # Called, from any thread, when there is something new to persist.
         self.on_change: Callable[[], object] | None = None
+        # Whether a group of ours turned the scheduler on, to be turned off
+        # again with the last of them (local gateway only).
+        self.scheduler_turned_on = False
         self._lock = threading.Lock()
         self._claims: dict[str, datetime.datetime] = {}
         self._seen: dict[str, tuple[str, datetime.datetime]] = {}
@@ -129,10 +132,13 @@ class ScheduleLedger:
 
     def to_dict(self) -> dict[str, Any]:
         with self._lock:
-            return {
+            data: dict[str, Any] = {
                 "claims": {k: at.isoformat() for k, at in self._claims.items()},
                 "seen": {k: [s, at.isoformat()] for k, (s, at) in self._seen.items()},
             }
+        if self.scheduler_turned_on:
+            data["scheduler_turned_on"] = True
+        return data
 
     def load(self, data: Mapping[str, Any]) -> None:
         """Restore :meth:`to_dict` output; unreadable data is discarded."""
@@ -145,6 +151,7 @@ class ScheduleLedger:
             return
         with self._lock:
             self._claims, self._seen = claims, seen
+        self.scheduler_turned_on = data.get("scheduler_turned_on") is True
 
     def _changed(self) -> None:
         if self.on_change is not None:

@@ -365,7 +365,7 @@
       },
       "local": {
         "title": "FoxESS Control — 本地网关",
-        "description": "连接到你网络中的 foxess-local 网关。请在网关的网页界面（More → Settings → Access tokens）中创建令牌，并授予 standard 角色，以便本地控制推出后智能充电和放电可以使用它。",
+        "description": "连接到你网络中的 foxess-local 网关。请在网关的网页界面（More → Settings → Access tokens）中创建令牌，并授予 standard 角色：智能充电、智能放电和其他操作都需要它。read-only 令牌只能提供传感器。",
         "data": {
           "local_url": "网关 URL",
           "local_token": "访问令牌"
@@ -382,7 +382,7 @@
       },
       "reconfigure_local": {
         "title": "本地网关（foxess-local）",
-        "description": "通过网络中的 foxess-local 网关连接此逆变器。实体、历史记录、仪表板和设置都会保留，云端凭据也会保留以便切换回来。本地后端暂不支持智能充电和放电。",
+        "description": "通过网络中的 foxess-local 网关连接此逆变器。实体、历史记录、仪表板和设置都会保留，云端凭据也会保留以便切换回来。控制功能需要 standard 角色的令牌以及 foxess-local v0.12.0-rc.3 或更高版本。",
         "data": {
           "local_url": "网关 URL",
           "local_token": "访问令牌"
@@ -469,8 +469,17 @@
     "schedule_conflict": {
       "message": "新的 {new_mode} 时段与已存在的 {existing_mode} 覆盖（{time_range}）冲突。"
     },
-    "local_control_unavailable": {
-      "message": "本地网关后端暂不支持控制；目前仅提供传感器。如需智能充电、智能放电和强制模式，请使用 FoxESS Cloud 或 foxess_modbus 后端。"
+    "local_no_place": {
+      "message": "逆变器的计划中没有位置放置此时间段：{error}。"
+    },
+    "local_control_refused": {
+      "message": "foxess-local 拒绝控制逆变器：{error}"
+    },
+    "local_write_budget": {
+      "message": "foxess-local 的写入次数已用完。下一次更改可在 {time} 进行。"
+    },
+    "local_gateway_error": {
+      "message": "foxess-local 无法完成更改：{error}"
     }
   },
   "issues": {
@@ -501,6 +510,34 @@
     "unowned_schedule_groups": {
       "title": "并非由本集成创建的排程组",
       "description": "逆变器排程中包含以下组，此版本的 FoxESS Control 没有创建它们的记录：\n\n{groups}\n\n如果是您在 FoxESS 应用中创建的，它们将保持原样，您可以忽略此提示。\n\n如果不是，它们可能是早期版本遗留的，并会每天重复，直到被删除：请在 FoxESS 应用中删除，或使用 `clear_overrides` 操作。"
+    },
+    "local_gateway_too_old": {
+      "title": "foxess-local 版本过旧，无法控制逆变器",
+      "description": "{reason}\n\n传感器继续工作。请更新 foxess-local 后重试。"
+    },
+    "local_write_unsupported": {
+      "title": "foxess-local 无法控制此逆变器",
+      "description": "foxess-local 不知道如何在你的 **{model}** 上写入此设置：\n\n`{reason}`\n\n传感器继续工作。如需控制，请使用 FoxESS 云或 foxess_modbus 后端。"
+    },
+    "local_write_unverified": {
+      "title": "foxess-local 尚未在此逆变器上测试控制功能",
+      "description": "foxess-local 尚未确认可以在此固件的 **{model}** 上写入计划：\n\n`{reason}`\n\n安装人员可以在 foxess-local 中允许未经测试的写入。无论如何，传感器都会继续工作。"
+    },
+    "local_checks_failing": {
+      "title": "foxess-local 自身的检查阻止了写入",
+      "description": "检查结果表明 foxess-local 可能未能正确读取此逆变器，因此拒绝所有写入：\n\n`{reason}`\n\n请查看 foxess-local 网页界面中的兼容性页面。"
+    },
+    "local_token_role": {
+      "title": "该访问令牌无权控制逆变器",
+      "description": "由于访问令牌的原因，foxess-local 拒绝了更改：\n\n`{reason}`\n\n请在 foxess-local 的网页界面（More → Settings → Access tokens）中创建具有 **standard** 角色的令牌，然后在 **⋮ → 重新配置 → 本地网关** 中输入。"
+    },
+    "local_power_refused": {
+      "title": "逆变器拒绝了计划更改",
+      "description": "你的 **{model}** 拒绝了一次计划更改。foxess-local 不知道此型号可接受的最大功率，因此根据型号名称假定为 **{power} W**，该值可能过高。\n\n如果再次发生，请在集成选项中设置较低的 **逆变器功率**。"
+    },
+    "local_group_left": {
+      "title": "无法删除计划组",
+      "description": "以下计划组由 FoxESS Control 为已结束的会话创建，但 foxess-local 拒绝删除：\n\n{groups}\n\n删除之前它们每天都会重复。系统每分钟重试一次；你也可以在 FoxESS 应用或 foxess-local 中删除。"
     },
     "local_token_missing": {
       "title": "本地网关需要访问令牌",

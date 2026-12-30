@@ -88,8 +88,8 @@ if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
     from .domain_data import FoxESSControlData
-    from .foxess.inverter import Inverter
     from .handback import HandbackPlan
+    from .local_backend import ControlBackend
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -127,7 +127,7 @@ _REVERT_FAILED = "revert_failed"
 
 
 async def async_handback_after_teardown(
-    hass: HomeAssistant, inverter: Inverter | None
+    hass: HomeAssistant, inverter: ControlBackend | None
 ) -> None:
     """Hand the inverter back to its own settings, if that is warranted.
 
@@ -174,7 +174,7 @@ async def async_handback_after_teardown(
         )
 
 
-async def _handback(hass: HomeAssistant, inverter: Inverter | None) -> None:
+async def _handback(hass: HomeAssistant, inverter: ControlBackend | None) -> None:
     from ._helpers import _cfg, _dd
 
     dd = _dd(hass)
@@ -188,7 +188,7 @@ async def _handback(hass: HomeAssistant, inverter: Inverter | None) -> None:
 
 
 async def async_handback_on_request(
-    hass: HomeAssistant, inverter: Inverter | None
+    hass: HomeAssistant, inverter: ControlBackend | None
 ) -> None:
     """Release the inverter now, because the user asked (issue #16).
 
@@ -253,7 +253,7 @@ async def async_handback_on_request(
 async def _decide(
     hass: HomeAssistant,
     dd: FoxESSControlData,
-    inverter: Inverter | None,
+    inverter: ControlBackend | None,
     *,
     enabled: bool,
 ) -> HandbackPlan:
@@ -353,7 +353,10 @@ def _option_on(hass: HomeAssistant) -> bool:
 
 
 def _surface_unsupported(
-    hass: HomeAssistant, *, option_on: bool, inverter: Inverter | None
+    hass: HomeAssistant,
+    *,
+    option_on: bool,
+    inverter: ControlBackend | None,
 ) -> None:
     """Raise or withdraw the "your inverter cannot do this" Repair issue.
 
@@ -432,7 +435,7 @@ def _refused(reason: str) -> ServiceValidationError:
 async def _execute(
     hass: HomeAssistant,
     dd: FoxESSControlData,
-    inverter: Inverter,
+    inverter: ControlBackend,
     plan: HandbackPlan,
 ) -> str | None:
     """Carry out *plan*, one independently-failing step at a time.
@@ -445,6 +448,9 @@ async def _execute(
     caller sees, because the one thing worse than the action refusing is
     the action refusing quietly (C-020).
     """
+
+    from .local_backend import LocalScheduleBackend
+
     steps: dict[str, str] = {}
 
     # --- Race guard, part 1: re-check immediately before the first write.
@@ -528,7 +534,8 @@ async def _execute(
     # user's business (P-002), and the most this may do is put back what it
     # found — verbatim, 0 included (issue #4).
     floor = plan.restore_min_soc_on_grid
-    if floor is None:
+    if floor is None or isinstance(inverter, LocalScheduleBackend):
+        # The local gateway has no such register, so none is ever captured.
         steps[_STEP_MIN_SOC] = _SKIPPED
         _LOGGER.debug(
             "Scheduler handback: no captured Min SoC on grid, so the "
@@ -594,7 +601,9 @@ async def _step(
 
 
 async def _reenable_for_session(
-    hass: HomeAssistant, inverter: Inverter, steps: dict[str, str]
+    hass: HomeAssistant,
+    inverter: ControlBackend,
+    steps: dict[str, str],
 ) -> None:
     """Put the master switch back on after losing the race to a session."""
     try:
@@ -628,7 +637,9 @@ def _session_active(dd: FoxESSControlData) -> bool:
     return dd.smart_charge_state is not None or dd.smart_discharge_state is not None
 
 
-async def _unmanaged_modes(hass: HomeAssistant, inverter: Inverter) -> list[str] | None:
+async def _unmanaged_modes(
+    hass: HomeAssistant, inverter: ControlBackend
+) -> list[str] | None:
     """Descriptions of unmanaged schedule groups, or None if unreadable.
 
     ``[]`` means "read it, nothing unmanaged"; ``None`` means "could not

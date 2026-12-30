@@ -365,7 +365,7 @@
       },
       "local": {
         "title": "FoxESS Control — gateway local",
-        "description": "Conéctate a un gateway foxess-local de tu red. Crea un token en la interfaz web del gateway (More → Settings → Access tokens). Dale el rol standard para que la carga y descarga inteligentes puedan usarlo cuando el control local esté disponible.",
+        "description": "Conéctate a un gateway foxess-local de tu red. Crea un token en la interfaz web del gateway (More → Settings → Access tokens). Dale el rol standard: la carga y descarga inteligentes y las demás acciones lo necesitan. Un token read-only solo da sensores.",
         "data": {
           "local_url": "URL del gateway",
           "local_token": "Token de acceso"
@@ -382,7 +382,7 @@
       },
       "reconfigure_local": {
         "title": "Pasarela local (foxess-local)",
-        "description": "Conecta este inversor a través de una pasarela foxess-local en tu red. Se conservan tus entidades, historial, paneles y configuración, y también tus credenciales de la nube para volver atrás. La carga y descarga inteligentes aún no están disponibles con el backend local.",
+        "description": "Conecta este inversor a través de una pasarela foxess-local en tu red. Se conservan tus entidades, historial, paneles y configuración, y también tus credenciales de la nube para volver atrás. El control necesita un token con el rol standard y foxess-local v0.12.0-rc.3 o posterior.",
         "data": {
           "local_url": "URL de la pasarela",
           "local_token": "Token de acceso"
@@ -469,8 +469,17 @@
     "schedule_conflict": {
       "message": "La nueva ventana {new_mode} entra en conflicto con una anulación {existing_mode} existente ({time_range})."
     },
-    "local_control_unavailable": {
-      "message": "El control aún no está disponible con el gateway local; este backend solo ofrece sensores por ahora. Usa el backend de FoxESS Cloud o foxess_modbus para la carga y descarga inteligentes y los modos forzados."
+    "local_no_place": {
+      "message": "No hay sitio para esta ventana en la programación del inversor: {error}."
+    },
+    "local_control_refused": {
+      "message": "foxess-local rechazó controlar el inversor: {error}"
+    },
+    "local_write_budget": {
+      "message": "Se ha agotado el límite de escrituras de foxess-local. El próximo cambio será posible a las {time}."
+    },
+    "local_gateway_error": {
+      "message": "foxess-local no pudo hacer el cambio: {error}"
     }
   },
   "issues": {
@@ -501,6 +510,34 @@
     "unowned_schedule_groups": {
       "title": "Grupos de planificación no creados por esta integración",
       "description": "La planificación del inversor contiene estos grupos, que esta versión de FoxESS Control no tiene constancia de haber creado:\n\n{groups}\n\nSi los creó en la aplicación FoxESS, se conservan tal como están y puede ignorar este aviso.\n\nSi no, pueden proceder de una versión anterior. Se repiten cada día hasta que se eliminan: bórrelos en la aplicación FoxESS o use la acción `clear_overrides`."
+    },
+    "local_gateway_too_old": {
+      "title": "foxess-local es demasiado antiguo para controlar el inversor",
+      "description": "{reason}\n\nLos sensores siguen funcionando. Actualiza foxess-local e inténtalo de nuevo."
+    },
+    "local_write_unsupported": {
+      "title": "foxess-local no puede controlar este inversor",
+      "description": "foxess-local no sabe escribir este ajuste en tu **{model}**:\n\n`{reason}`\n\nLos sensores siguen funcionando. Para el control, usa la nube de FoxESS o foxess_modbus."
+    },
+    "local_write_unverified": {
+      "title": "foxess-local no se ha probado para controlar este inversor",
+      "description": "foxess-local no ha confirmado las escrituras de programación en tu **{model}** con su firmware:\n\n`{reason}`\n\nUn instalador puede permitir escrituras no probadas en foxess-local. Los sensores siguen funcionando en cualquier caso."
+    },
+    "local_checks_failing": {
+      "title": "Las comprobaciones de foxess-local le impiden escribir",
+      "description": "Según sus comprobaciones, foxess-local puede estar leyendo mal este inversor, así que rechaza toda escritura:\n\n`{reason}`\n\nConsulta la página de compatibilidad en la interfaz web de foxess-local."
+    },
+    "local_token_role": {
+      "title": "El token de acceso no permite controlar el inversor",
+      "description": "foxess-local rechazó un cambio por el token de acceso:\n\n`{reason}`\n\nCrea un token con el rol **standard** en la interfaz web de foxess-local (More → Settings → Access tokens) e introdúcelo aquí en **⋮ → Reconfigurar → Gateway local**."
+    },
+    "local_power_refused": {
+      "title": "El inversor rechazó un cambio de programación",
+      "description": "Tu **{model}** rechazó un cambio de programación. foxess-local no conoce la potencia máxima que acepta este modelo, así que se supusieron **{power} W** por su nombre, y puede ser demasiado.\n\nSi vuelve a ocurrir, indica una **potencia del inversor** menor en las opciones de la integración."
+    },
+    "local_group_left": {
+      "title": "No se pudo eliminar un grupo de programación",
+      "description": "FoxESS Control creó estos grupos para una sesión ya terminada, pero foxess-local se niega a eliminarlos:\n\n{groups}\n\nSe repiten cada día hasta que se eliminen. Se vuelve a intentar cada minuto; también puedes borrarlos en la app de FoxESS o en foxess-local."
     },
     "local_token_missing": {
       "title": "El gateway local necesita un token de acceso",

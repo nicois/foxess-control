@@ -361,7 +361,7 @@
       },
       "local": {
         "title": "FoxESS Control — passerelle locale",
-        "description": "Connectez-vous à une passerelle foxess-local de votre réseau. Créez un jeton dans l'interface web de la passerelle (More → Settings → Access tokens). Donnez-lui le rôle standard pour que la charge et la décharge intelligentes puissent l'utiliser dès que le contrôle local sera disponible.",
+        "description": "Connectez-vous à une passerelle foxess-local de votre réseau. Créez un jeton dans l'interface web de la passerelle (More → Settings → Access tokens). Donnez-lui le rôle standard : la charge et la décharge intelligentes et les autres actions en ont besoin. Un jeton read-only ne donne que les capteurs.",
         "data": {
           "local_url": "URL de la passerelle",
           "local_token": "Jeton d'accès"
@@ -378,7 +378,7 @@
       },
       "reconfigure_local": {
         "title": "Passerelle locale (foxess-local)",
-        "description": "Connecter cet onduleur via une passerelle foxess-local sur votre réseau. Vos entités, historique, tableaux de bord et réglages sont conservés, ainsi que vos identifiants cloud pour revenir en arrière. La charge et la décharge intelligentes ne sont pas encore disponibles avec le backend local.",
+        "description": "Connecter cet onduleur via une passerelle foxess-local sur votre réseau. Vos entités, historique, tableaux de bord et réglages sont conservés, ainsi que vos identifiants cloud pour revenir en arrière. Le contrôle nécessite un jeton avec le rôle standard et foxess-local v0.12.0-rc.3 ou plus récent.",
         "data": {
           "local_url": "URL de la passerelle",
           "local_token": "Jeton d'accès"
@@ -465,8 +465,17 @@
     "schedule_conflict": {
       "message": "La nouvelle fenêtre {new_mode} entre en conflit avec un forçage {existing_mode} existant ({time_range})."
     },
-    "local_control_unavailable": {
-      "message": "Le contrôle n'est pas encore disponible avec la passerelle locale ; ce backend ne fournit pour l'instant que des capteurs. Utilisez le backend FoxESS Cloud ou foxess_modbus pour la charge et la décharge intelligentes et les forçages."
+    "local_no_place": {
+      "message": "Le planning de l'onduleur n'a pas de place pour cette plage : {error}."
+    },
+    "local_control_refused": {
+      "message": "foxess-local a refusé de contrôler l'onduleur : {error}"
+    },
+    "local_write_budget": {
+      "message": "La limite d'écritures de foxess-local est épuisée. La prochaine modification sera possible à {time}."
+    },
+    "local_gateway_error": {
+      "message": "foxess-local n'a pas pu effectuer la modification : {error}"
     }
   },
   "issues": {
@@ -497,6 +506,34 @@
     "unowned_schedule_groups": {
       "title": "Groupes de planification non créés par cette intégration",
       "description": "La planification de l'onduleur contient ces groupes, que cette version de FoxESS Control n'a pas enregistrés comme siens :\n\n{groups}\n\nSi vous les avez créés dans l'application FoxESS, ils sont conservés tels quels et vous pouvez ignorer cet avis.\n\nSinon, ils proviennent peut-être d'une version antérieure. Ils se répètent chaque jour jusqu'à leur suppression : supprimez-les dans l'application FoxESS ou utilisez l'action `clear_overrides`."
+    },
+    "local_gateway_too_old": {
+      "title": "foxess-local est trop ancien pour contrôler l'onduleur",
+      "description": "{reason}\n\nLes capteurs continuent de fonctionner. Mettez foxess-local à jour, puis réessayez."
+    },
+    "local_write_unsupported": {
+      "title": "foxess-local ne peut pas contrôler cet onduleur",
+      "description": "foxess-local ne sait pas écrire ce réglage sur votre **{model}** :\n\n`{reason}`\n\nLes capteurs continuent de fonctionner. Pour le contrôle, utilisez le cloud FoxESS ou foxess_modbus."
+    },
+    "local_write_unverified": {
+      "title": "foxess-local n'a pas été testé pour contrôler cet onduleur",
+      "description": "foxess-local n'a pas confirmé l'écriture du planning sur votre **{model}** avec son firmware :\n\n`{reason}`\n\nUn installateur peut autoriser les écritures non testées dans foxess-local. Les capteurs fonctionnent dans tous les cas."
+    },
+    "local_checks_failing": {
+      "title": "Les contrôles de foxess-local l'empêchent d'écrire",
+      "description": "D'après ses contrôles, foxess-local lit peut-être mal cet onduleur ; il refuse donc toute écriture :\n\n`{reason}`\n\nConsultez la page de compatibilité dans l'interface web de foxess-local."
+    },
+    "local_token_role": {
+      "title": "Le jeton d'accès ne permet pas de contrôler l'onduleur",
+      "description": "foxess-local a refusé une modification à cause du jeton d'accès :\n\n`{reason}`\n\nCréez un jeton avec le rôle **standard** dans l'interface web de foxess-local (More → Settings → Access tokens), puis saisissez-le ici sous **⋮ → Reconfigurer → Passerelle locale**."
+    },
+    "local_power_refused": {
+      "title": "L'onduleur a refusé une modification du planning",
+      "description": "Votre **{model}** a refusé une modification du planning. foxess-local ne connaît pas la puissance maximale acceptée par ce modèle ; **{power} W** ont donc été supposés d'après son nom, ce qui est peut-être trop.\n\nSi cela se reproduit, indiquez une **puissance de l'onduleur** plus basse dans les options de l'intégration."
+    },
+    "local_group_left": {
+      "title": "Un groupe du planning n'a pas pu être supprimé",
+      "description": "FoxESS Control a créé ces groupes pour une session terminée, mais foxess-local refuse de les supprimer :\n\n{groups}\n\nIls se répètent chaque jour jusqu'à leur suppression. Un nouvel essai a lieu chaque minute ; vous pouvez aussi les supprimer dans l'application FoxESS ou dans foxess-local."
     },
     "local_token_missing": {
       "title": "La passerelle locale nécessite un jeton d'accès",

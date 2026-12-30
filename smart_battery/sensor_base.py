@@ -1346,6 +1346,9 @@ class SmartOperationsOverviewSensor(RestoreSensor):
                     "charge_target_reachable": self._is_charge_reachable(cs, soc),
                 }
             )
+            if cs.get("pacing_paused"):
+                attrs["charge_pacing_paused"] = True
+                attrs["charge_pacing_paused_until"] = cs.get("pacing_paused_until")
             if cs.get("circuit_open"):
                 attrs["circuit_breaker_active"] = True
                 attrs["circuit_breaker_since"] = cs.get("circuit_open_since")
@@ -1411,6 +1414,9 @@ class SmartOperationsOverviewSensor(RestoreSensor):
                     "discharge_export_limit_w": ds.get("last_export_limit_written_w"),
                 }
             )
+            if ds.get("pacing_paused"):
+                attrs["discharge_pacing_paused"] = True
+                attrs["discharge_pacing_paused_until"] = ds.get("pacing_paused_until")
             # UX #6: safety-floor indicator. Derived from the live peak
             # the listener tracks (consumption_peak_kw) via the C-001
             # invariant peak * 1.5. Exposed alongside the paced power so

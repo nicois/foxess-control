@@ -74,7 +74,10 @@ breaker opens: the session holds its current position (no adapter
 calls) for up to `CIRCUIT_BREAKER_TICKS_BEFORE_ABORT` (5) additional
 ticks. If the adapter recovers during this window the circuit breaker
 resets and normal operation resumes. If it does not recover, the
-session aborts to self-use.
+session aborts to self-use. Two outcomes are not adapter errors
+(`smart_battery/adapter.py`): `WriteBudgetExhaustedError` holds the session as
+it is until the next tick, and `ControlRefusedError` ends it at once, because
+retrying cannot help (D-075, D-076).
 **Rationale**: Self-use is the only mode where the inverter manages
 itself safely without external control. A forced mode left active
 after the controlling session has failed will run unchecked —
@@ -737,7 +740,9 @@ a short safe horizon bounds the damage of HA downtime mid-session
 be set to a safe horizon — the time at which the battery would reach
 min_soc at the current discharge rate, divided by the safety factor —
 not the full user-requested window end. The horizon is recomputed and
-extended on each power adjustment.
+extended on each power adjustment. An adapter whose writes are rationed may
+leave the end up to 5 minutes later than the horizon, and earlier until it is
+about to run out (D-076).
 **Rationale**: If HA loses connectivity (crash, network outage, power
 loss), the inverter continues executing the schedule unsupervised.
 With the full window end, this means draining to fdSoc for the entire

@@ -22,7 +22,7 @@ from .foxess import WorkMode
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
-    from .foxess.inverter import Inverter
+    from .local_backend import ControlBackend
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -61,7 +61,9 @@ def find_orphan_modes(
     return orphans
 
 
-async def reconcile_schedule(hass: HomeAssistant, inverter: Inverter | None) -> None:
+async def reconcile_schedule(
+    hass: HomeAssistant, inverter: ControlBackend | None
+) -> None:
     """Remove orphaned managed schedule groups left in the inverter.
 
     Runs once on startup, AFTER session recovery, so the live session

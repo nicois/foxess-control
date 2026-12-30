@@ -136,7 +136,7 @@ async def async_get_config_entry_diagnostics(
             "recent_errors": recent_errors,
             "schedule": _schedule_section(domain_data, _entity_mode, inverter),
             "handback": _handback_section(domain_data, _handback_enabled, inverter),
-            "local_gateway": await _local_gateway_section(hass, coordinator),
+            "local_gateway": await _local_gateway_section(hass, coordinator, inverter),
             "rest_freshness": _rest_freshness(coordinator),
         },
         REDACT_KEYS,
@@ -162,7 +162,7 @@ def _rest_freshness(coordinator: Any) -> dict[str, Any] | None:
 
 
 async def _local_gateway_section(
-    hass: HomeAssistant, coordinator: Any
+    hass: HomeAssistant, coordinator: Any, inverter: Any
 ) -> dict[str, Any] | None:
     """The local backend's health and the gateway's own facts.
 
@@ -206,6 +206,9 @@ async def _local_gateway_section(
             "forward_mode": state.get("forward_mode"),
             "inverter_state": state.get("inverter_state"),
             "write_budget": state.get("write_budget"),
+            "max_power_is_estimate": (
+                getattr(inverter, "declared_max_power_w", None) is None
+            ),
             "energy_sources": (state.get("energy") or {}).get("sources"),
             "inverter_clock_offset_s": config.get("inverter_clock_offset_s"),
         }

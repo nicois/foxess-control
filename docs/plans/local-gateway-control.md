@@ -1,10 +1,12 @@
 # Plan: control through the foxess-local gateway (D-064 phase 2)
 
 Written 2026-12-29, revised 2026-12-30 with the owner's decisions.
-Status: iteration 1 done (2026-12-30); iteration 2 next.
+Status: iterations 1 and 2 done (2026-12-30); the live trial (3) is next.
+What was built is described in `docs/knowledge/04-design/local-gateway.md`
+(D-075, D-076); this file keeps the reasoning.
 
-The local backend (D-064, 1.0.22) reads from foxess-local and refuses every
-control action (`_helpers._get_inverter` → `local_control_unavailable`).
+Before this work the local backend (D-064, 1.0.22) read from foxess-local
+and refused every control action (`_helpers._get_inverter` → `local_control_unavailable`).
 This plan adds control. Earlier intent lives in
 `docs/knowledge/04-design/local-gateway.md` (D-064 "Phase 2" and "Open for
 phase 2") and `docs/api/foxess-local-gateway-requirements.md`. No branch
@@ -296,8 +298,8 @@ contract, so nothing older would be tested.
      - a refusing model: the action fails with a repair and the session
        ends cleanly;
      - gateway restart and HA restart mid-session.
-3. **Live trial on our KH10** behind a beta, with a standard token, before
-   the README advertises local control.
+3. **Live trial on our KH10** behind a beta, with a standard token. Until
+   then the README calls local control a beta tested on a simulator only.
 
 Iterations 1 and 2 are the next iteration's scope.
 
@@ -305,5 +307,8 @@ Iterations 1 and 2 are the next iteration's scope.
 
 - Whether the schedule override is worth adding later for sessions that
   start now (D-075 alternatives).
-- Counter reset mid-session (gap 12): re-baseline on the `counter-reset`
-  event, or end the feed-in target. Decide in iteration 2.
+- For the live trial: do the values we state on our force groups (no
+  limits, `pv: true`, `after_cutoff: self-use`) do what the cloud's groups
+  do on a KH10? Does a group in a lower slot really win over the all-day
+  one? Is the pacing good enough on the default write budget?
+- Values of `schedule_power` for models other than the KH10.

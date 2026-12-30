@@ -129,6 +129,23 @@ charge/discharge scenarios through containerised HA + simulator
 | `test_diagnostics_environment_reports_host_and_ws_mode` | `environment` section reports resolved host, ws_mode, WS state, compound-id status | C-026 |
 | `test_diagnostics_redacts_secrets_everywhere` | No token/serial/compound-id/api_key leaks anywhere in the download (mutation-verified load-bearing) | C-026 |
 
+## Control through the local gateway (D-075, D-076)
+
+**Constraints**: C-018, C-024, C-025, C-026, C-027, C-042
+**Source**: `tests/test_local_backend.py`, `tests/test_local_schedule_mapping.py`,
+`tests/test_local_gateway_writes.py`, `tests/test_write_budget_pacing.py`,
+`tests/e2e/test_e2e_local.py`
+
+| Test | Verifies | Constraint |
+|---|---|---|
+| `TestOwnersGroups` (7) | Owner groups go back exactly as read; a concurrent change is merged; conflicts; C-018 on the way in but not on removal; the scheduler switch is put back | C-018, C-025, D-075 |
+| `TestFailedWrites` (10) | Unconfirmed and half-landed writes, cleanup and its repair, no write without a `revision`, one repair per kind of refusal | C-024, C-026 |
+| `TestPowerLimit` (8) | Declared maximum clamps; a refused estimate is explained | C-042 |
+| `TestSessionAdapter` (5) | Which ticks write: horizon tolerance and renewal, power changes, a deleted group; budget and refusal reach the listeners | C-027, D-076 |
+| `TestActions` (9) | Services end to end, later windows, a refusal before a deferred session is recorded | C-020 |
+| `test_write_budget_pacing.py` (11) | Reserves for pacing, C-001, suspension and start; spent budget and refusal against the breaker; feed-in counter reset | C-001, C-024, C-040, D-076 |
+| `test_e2e_local.py::TestLocalControl` (3) | Charge beside an owner's group, discharge across a reload to min SoC, a refusal's repair | C-025, C-026, C-029 |
+
 ## Config flow: entity mode at setup (D-060)
 
 **Constraints**: P-005 (transparency); D-060

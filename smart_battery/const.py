@@ -83,6 +83,15 @@ MAX_CONSECUTIVE_ADAPTER_ERRORS = 3
 # charge ticks this gives ~25 min; with 1-min discharge ticks, ~5 min.
 CIRCUIT_BREAKER_TICKS_BEFORE_ABORT = 5
 
+# Where control writes are rationed (InverterAdapter.write_budget): writes
+# kept back from pacing.  In order of use: removing the override at the end of
+# a session (C-025) and suspending it (P-002).
+WRITE_RESERVE = 2
+
+# Starting a session, and raising power to the C-001 floor (P-001), may go
+# into the reserve as long as one write is left to end the session with.
+WRITE_RESERVE_TEARDOWN = 1
+
 # --- Algorithm tuning ---
 MIN_CHARGE_POWER_W = 100
 MIN_DISCHARGE_POWER_W = 100

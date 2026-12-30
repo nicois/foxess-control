@@ -156,14 +156,28 @@ When entity mode is active:
 
 [foxess-local](https://github.com/nicois/foxess-local) is a gateway that owns your inverter's connection on your own network and serves a local API. With the **Local gateway** backend, FoxESS Control reads the inverter from the gateway instead of the FoxESS Cloud: no cloud account, no API rate limits, and live values about every 5 seconds over the gateway's event stream.
 
-> **Read-only for now.** In this release the local backend provides **sensors only**. The actions (`smart_charge`, `smart_discharge`, `force_charge`, `force_discharge`, `feedin`, `backup`, `clear_overrides`, `disable_scheduler`) refuse with an explanation. Local control is the next phase. Until then, use the cloud or entity-mode backend for control.
+> **Control is new and in beta.** The actions work through the gateway since 1.0.24-beta.2. So far they have been tested against a simulator, not on real inverters. Watch the first sessions.
+
+**Control needs:**
+
+- foxess-local **v0.12.0-rc.3** or later;
+- an access token with the **standard** role;
+- an inverter foxess-local can write to. It decides that per model and firmware. Only the KH10 is confirmed so far; on others an installer may have to allow untested writes in foxess-local. If the gateway refuses, the action fails and a repair says why.
+
+**How it differs from the cloud backend:**
+
+- **Your own schedule groups are never rewritten.** Every change is made to the schedule the inverter holds at that moment, and only if nobody changed it in between. Your groups go back exactly as they were, including limits the cloud API does not show.
+- **Writes are limited.** foxess-local allows 10 schedule changes in a row, then one every 6 minutes by default. Smart sessions therefore change power less often, and keep the last 2 writes to suspend and end the session safely. The card shows when power adjustments are paused and when they resume. For closer pacing, raise `writes.recharge_per_hour` in foxess-local.
+- **Keep schedule group 1 free.** The inverter runs the lowest-numbered group that covers the current time, so an action needs a free group before your all-day group.
+- **Min SoC on Grid** applies while an action or session is running. Outside it, the gateway has no such setting: your inverter's own schedule decides. `clear_overrides` and *Release the inverter when idle* do not change it.
+- **Maximum power** comes from the gateway if it knows your model, otherwise it is estimated from the model name. If the inverter refuses the power, set a lower **Inverter power** in the options.
 
 **Setup:** choose **Local gateway** in the initial setup, then enter:
 
 | Field | Description |
 |---|---|
 | Gateway URL | The gateway's address, e.g. `http://foxess.local:18080`. A trailing `/api/v1` is accepted. |
-| Access token | A token from the gateway's web UI (**More → Settings → Access tokens**). Required: new foxess-local installs refuse reads without one, and the inverter's serial number is only shown to a token. Give it the **standard** role, so local control can use it when it arrives. Pasting the `Bearer …` form is fine. |
+| Access token | A token from the gateway's web UI (**More → Settings → Access tokens**). Required: new foxess-local installs refuse reads without one, and the inverter's serial number is only shown to a token. Give it the **standard** role: the actions need it. A read-only token gives sensors only. Pasting the `Bearer …` form is fine. |
 
 The integration checks the gateway by reading its live state. The inverter must be identified by the gateway (connected at least once), because its serial number becomes the entry's identity. The gateway's battery capacity pre-fills the **Battery Capacity** option.
 

@@ -361,7 +361,7 @@
       },
       "local": {
         "title": "FoxESS Control — lokales Gateway",
-        "description": "Verbinde dich mit einem foxess-local-Gateway in deinem Netzwerk. Erstelle ein Token in der Weboberfläche des Gateways (More → Settings → Access tokens). Gib ihm die Rolle „standard“, damit intelligentes Laden und Entladen es nutzen können, sobald die lokale Steuerung verfügbar ist.",
+        "description": "Verbinde dich mit einem foxess-local-Gateway in deinem Netzwerk. Erstelle ein Token in der Weboberfläche des Gateways (More → Settings → Access tokens). Gib ihm die Rolle „standard“: Intelligentes Laden, intelligentes Entladen und die anderen Aktionen brauchen sie. Mit einem read-only-Token gibt es nur Sensoren.",
         "data": {
           "local_url": "Gateway-URL",
           "local_token": "Zugriffstoken"
@@ -378,7 +378,7 @@
       },
       "reconfigure_local": {
         "title": "Lokales Gateway (foxess-local)",
-        "description": "Diesen Wechselrichter über ein foxess-local-Gateway in deinem Netzwerk verbinden. Entitäten, Verlauf, Dashboards und Einstellungen bleiben erhalten, ebenso deine Cloud-Zugangsdaten für den Rückwechsel. Intelligentes Laden und Entladen ist mit dem lokalen Backend noch nicht verfügbar.",
+        "description": "Diesen Wechselrichter über ein foxess-local-Gateway in deinem Netzwerk verbinden. Entitäten, Verlauf, Dashboards und Einstellungen bleiben erhalten, ebenso deine Cloud-Zugangsdaten für den Rückwechsel. Die Steuerung braucht ein Token mit der Rolle „standard“ und foxess-local v0.12.0-rc.3 oder neuer.",
         "data": {
           "local_url": "Gateway-URL",
           "local_token": "Zugriffstoken"
@@ -465,8 +465,17 @@
     "schedule_conflict": {
       "message": "Neues {new_mode}-Zeitfenster steht in Konflikt mit einer bestehenden {existing_mode}-Übersteuerung ({time_range})."
     },
-    "local_control_unavailable": {
-      "message": "Die Steuerung ist mit dem lokalen Gateway noch nicht verfügbar; dieses Backend liefert derzeit nur Sensoren. Für intelligentes Laden, Entladen und Übersteuerungen das FoxESS-Cloud- oder foxess_modbus-Backend verwenden."
+    "local_no_place": {
+      "message": "Im Zeitplan des Wechselrichters ist kein Platz für dieses Zeitfenster: {error}."
+    },
+    "local_control_refused": {
+      "message": "foxess-local hat die Steuerung des Wechselrichters abgelehnt: {error}"
+    },
+    "local_write_budget": {
+      "message": "Das Schreiblimit von foxess-local ist aufgebraucht. Die nächste Änderung ist um {time} möglich."
+    },
+    "local_gateway_error": {
+      "message": "foxess-local konnte die Änderung nicht ausführen: {error}"
     }
   },
   "issues": {
@@ -497,6 +506,34 @@
     "unowned_schedule_groups": {
       "title": "Zeitplangruppen, die nicht von dieser Integration stammen",
       "description": "Der Zeitplan des Wechselrichters enthält diese Gruppen, deren Erstellung diese Version von FoxESS Control nicht verzeichnet hat:\n\n{groups}\n\nWenn Sie sie in der FoxESS-App angelegt haben, bleiben sie unverändert und Sie können diesen Hinweis ignorieren.\n\nAndernfalls stammen sie möglicherweise von einer früheren Version. Sie wiederholen sich täglich, bis sie entfernt werden: Löschen Sie sie in der FoxESS-App oder verwenden Sie die Aktion `clear_overrides`."
+    },
+    "local_gateway_too_old": {
+      "title": "foxess-local ist zu alt, um den Wechselrichter zu steuern",
+      "description": "{reason}\n\nDie Sensoren funktionieren weiter. Aktualisiere foxess-local und versuche es erneut."
+    },
+    "local_write_unsupported": {
+      "title": "foxess-local kann diesen Wechselrichter nicht steuern",
+      "description": "foxess-local weiß nicht, wie diese Einstellung auf deinem **{model}** geschrieben wird:\n\n`{reason}`\n\nDie Sensoren funktionieren weiter. Nutze zur Steuerung das FoxESS-Cloud- oder foxess_modbus-Backend."
+    },
+    "local_write_unverified": {
+      "title": "foxess-local ist für die Steuerung dieses Wechselrichters nicht getestet",
+      "description": "foxess-local hat Zeitplan-Schreibvorgänge auf deinem **{model}** mit dieser Firmware nicht bestätigt:\n\n`{reason}`\n\nEin Installateur kann ungetestete Schreibvorgänge in foxess-local erlauben. Die Sensoren funktionieren in jedem Fall weiter."
+    },
+    "local_checks_failing": {
+      "title": "Die eigenen Prüfungen von foxess-local verhindern das Schreiben",
+      "description": "Laut seinen Prüfungen liest foxess-local diesen Wechselrichter möglicherweise falsch und lehnt deshalb jeden Schreibvorgang ab:\n\n`{reason}`\n\nSieh dir die Kompatibilitätsseite in der Weboberfläche von foxess-local an."
+    },
+    "local_token_role": {
+      "title": "Das Zugriffstoken darf den Wechselrichter nicht steuern",
+      "description": "foxess-local hat eine Änderung wegen des Zugriffstokens abgelehnt:\n\n`{reason}`\n\nErstelle in der Weboberfläche von foxess-local ein Token mit der Rolle **standard** (More → Settings → Access tokens) und gib es hier unter **⋮ → Neu konfigurieren → Lokales Gateway** ein."
+    },
+    "local_power_refused": {
+      "title": "Der Wechselrichter hat eine Zeitplanänderung abgelehnt",
+      "description": "Dein **{model}** hat eine Zeitplanänderung abgelehnt. foxess-local kennt die höchste Leistung nicht, die dieses Modell annimmt. Deshalb wurden anhand des Namens **{power} W** angenommen, was zu hoch sein kann.\n\nWenn das wieder passiert, stelle in den Integrationsoptionen eine niedrigere **Wechselrichterleistung** ein."
+    },
+    "local_group_left": {
+      "title": "Eine Zeitplangruppe konnte nicht entfernt werden",
+      "description": "Diese Gruppen hat FoxESS Control für eine beendete Sitzung angelegt, aber foxess-local lehnt das Entfernen ab:\n\n{groups}\n\nSie wiederholen sich täglich, bis sie entfernt werden. Das Entfernen wird jede Minute erneut versucht; du kannst sie auch in der FoxESS-App oder in foxess-local löschen."
     },
     "local_token_missing": {
       "title": "Das lokale Gateway benötigt ein Zugriffstoken",
