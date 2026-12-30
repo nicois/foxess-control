@@ -18,7 +18,7 @@ fully merged.
 | How sessions and actions reach the inverter | **Full schedule-table writes** (`PUT /schedule`), as on the cloud, at least for the first implementation (D-075 below). The gateway's schedule override is not used yet |
 | Write-budget reserve | **2** writes, kept for safety and teardown |
 | Which inverters get control | **All of them.** foxess-local decides per model and may refuse a write; we report its refusal and never pre-filter on `identity.writes` |
-| Minimum gateway version | **v0.12.0**, for the schedule `revision` (conditional table write). Until v0.12.0 is final, v0.12.0-rc.2 is accepted. Checked from `GET /config` `version` (reasoning in "Minimum gateway version") |
+| Minimum gateway version | **v0.12.0-rc.2**, the first release with the schedule `revision` (conditional table write); v0.12.0 and later pass the same check. Checked from `GET /config` `version` (reasoning in "Minimum gateway version") |
 
 ## The gateway today
 
@@ -73,7 +73,7 @@ Authoritative source: the `foxess` repo's `api/openapi.yaml` (API
    the deferred-discharge refusal (f240028), and discarding sessions on a
    switch to local (D-066).
 10. **Token.** The local token is optional in the config flow. From
-    v0.12.0 (now the minimum), new installs need a token for reads and
+    v0.12.0 (the minimum is its rc.2), new installs need a token for reads and
     for the serial (which D-066 matches), and control needs a standard
     one. The config flow makes the token required for the local backend,
     and an entry without one gets a repair asking for it.
@@ -202,7 +202,7 @@ A refusal during a running session ends it the same way as an abort
 (C-024 → self-use, C-025 cleanup). The cleanup is attempted once and may
 itself be refused; the repair then names the groups left on the inverter.
 
-### Minimum gateway version: v0.12.0
+### Minimum gateway version: v0.12.0-rc.2
 
 v0.12.0 is required for the schedule `revision` (in v0.12.0-rc.2): the
 conditional table write that makes read-modify-write safe against the
@@ -210,12 +210,13 @@ owner, the FoxESS app or another automation changing the table between
 our read and our write. Without it a session write can silently undo
 their change, and a teardown can restore groups they had removed.
 
-Until v0.12.0 is final, v0.12.0-rc.2 is accepted, so the KH10 trial
-(iteration 4) can run on it. In version order rc.2 comes before 0.12.0,
-so the check is "≥ 0.12.0-rc.2". v0.12.0-rc.1 and earlier have no
-`revision`. Once v0.12.0 is released, the check moves to ≥ 0.12.0 and
-the rc stops being accepted. v0.12.0 also turns off tokenless reads for
-new installs, so a token is always required (gap 10).
+The check is "≥ 0.12.0-rc.2", permanently. In version order rc.2 comes
+before 0.12.0, so v0.12.0 and later pass it without a code change, and
+the KH10 trial (iteration 4) can run on the rc. v0.12.0-rc.1 and earlier
+have no `revision`. The minimum moves only when a contract this plan
+uses changes, never on a release date: raising it later would refuse a
+gateway that was accepted before. v0.12.0 also turns off tokenless reads
+for new installs, so a token is always required (gap 10).
 
 v0.11.0 is not needed for its own sake. It was in the first draft only
 for `yours` on the schedule override, which table writes do not use.
