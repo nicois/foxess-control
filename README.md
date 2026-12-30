@@ -156,7 +156,7 @@ When entity mode is active:
 
 [foxess-local](https://github.com/nicois/foxess-local) is a gateway that owns your inverter's connection on your own network and serves a local API. With the **Local gateway** backend, FoxESS Control reads the inverter from the gateway instead of the FoxESS Cloud: no cloud account, no API rate limits, and live values about every 5 seconds over the gateway's event stream.
 
-> **Control is new and in beta.** The actions work through the gateway since 1.0.24-beta.2. So far they have been tested against a simulator, not on real inverters. Watch the first sessions.
+> **Control is new and in beta.** The actions work through the gateway since 1.0.24-beta.3. So far they have been tested against a simulator, not on real inverters. Watch the first sessions.
 
 **Control needs:**
 
