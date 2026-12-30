@@ -117,6 +117,9 @@ rules:
           def _safe_evaluate(...):
             ...
       - pattern-not-inside: |
+          def _evaluate_on_card(...):
+            ...
+      - pattern-not-inside: |
           def _safe_screenshot(...):
             ...
       - pattern-not-inside: |

@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import os
 import re
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -90,6 +91,30 @@ def _wait_for_card_text(
 _UNSET: object = object()
 
 
+def _evaluate_on_card(
+    page: Page, expression: str, arg: object, *, card_timeout_s: float = 30
+) -> Any:
+    """``page.evaluate``, waiting for the card the expression works on.
+
+    An expression that finds no card (or one without ``_hass``) returns
+    ``{no_card: true}`` before touching anything, so it is safe to run again.
+    Waiting for the card *beforehand* cannot rule this out: a background
+    navigation between that wait and this call leaves a page whose card is
+    not wired up yet, and raises nothing (E2E run 52660446762).
+    """
+    deadline = time.monotonic() + card_timeout_s
+    while True:
+        result = (
+            page.evaluate(expression)
+            if arg is _UNSET
+            else page.evaluate(expression, arg)
+        )
+        missing = isinstance(result, dict) and result.get("no_card")
+        if not missing or time.monotonic() >= deadline:
+            return result
+        page.wait_for_timeout(250)
+
+
 def _safe_evaluate(
     page: Page,
     expression: str,
@@ -140,9 +165,7 @@ def _safe_evaluate(
     last_exc: PlaywrightError | None = None
     for attempt in range(retries + 1):
         try:
-            if arg is _UNSET:
-                return page.evaluate(expression)
-            return page.evaluate(expression, arg)
+            return _evaluate_on_card(page, expression, arg)
         except PlaywrightError as exc:
             msg = str(exc)
             if "Execution context was destroyed" not in msg and "navigating" not in msg:

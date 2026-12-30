@@ -125,6 +125,31 @@ class TestSafeEvaluateBoundedSettle:
             )
 
 
+class TestSafeEvaluateWaitsForTheCard:
+    """A navigation can land between waiting for a card and using it. The
+    evaluate then succeeds, on a page whose card is not ready (C-031)."""
+
+    def test_an_expression_that_found_no_card_runs_again(self) -> None:
+        from tests.e2e.test_ui import _safe_evaluate  # noqa: PLC0415
+
+        page = MagicMock()
+        page.evaluate.side_effect = [
+            {"no_card": True},
+            _ctx_destroyed("Page.evaluate"),
+            {"no_card": True},
+            {"has_icon": True},
+        ]
+        assert _safe_evaluate(page, "(x) => x", 1) == {"has_icon": True}
+
+    def test_a_card_that_never_comes_is_still_reported(self) -> None:
+        from tests.e2e.test_ui import _UNSET, _evaluate_on_card  # noqa: PLC0415
+
+        page = MagicMock()
+        page.evaluate.return_value = {"no_card": True}
+        result = _evaluate_on_card(page, "() => 1", _UNSET, card_timeout_s=0)
+        assert result == {"no_card": True}
+
+
 class TestSafeScreenshotBoundedSettle:
     """``_safe_screenshot`` must not consume its retry budget on
     ``networkidle`` settles that never fire (C-031).
