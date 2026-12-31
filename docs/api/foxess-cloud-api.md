@@ -236,9 +236,24 @@ WebSocket telemetry stream or BMS cell temperature.
    the `token` header on subsequent requests, **and** it is included
    in the input to subsequent signature computations.
 
+#### v2 login
+
+Some accounts are unknown to the login above, which then returns errno
+`41030` ("Username not found"). The current site
+(`www.foxesscloud.com/v2`) logs in with:
+
+- **POST** `https://www.foxesscloud.com/foxess/biz/auth/login`
+- Body: `{"account": "<username>", "password": "<MD5_hex_of_password>"}`
+- The same headers, plus `X-Auth-Platform: FOX_CLOUD_WEB_2_0` and
+  `application: FOX_CLOUD_WEB_2_0`, which the site sends on every request.
+  Whether the server requires them has not been tested.
+
+The response has the same shape, and its token works on
+`/dew/v0/wsmaitian`.
+
 The token has an effective TTL of ~12 hours. Cache it; refresh
 proactively. Errno `41808` (invalid) or `41809` (expired) on any
-follow-up request means re-login.
+follow-up request means re-login. The v2 site treats `41819` the same way.
 
 ### WASM signature
 
@@ -660,7 +675,8 @@ the next hour) the client must:
 
 ### Web-portal endpoints (optional)
 
-- **`POST /basic/v0/user/login`** — login, returns session token.
+- **`POST /basic/v0/user/login`** (v1) and
+  **`POST /foxess/biz/auth/login`** (v2) — login, returns session token.
   See §3.
 - **`GET /dew/v0/device/detail?id=<batteryCompoundId>&category=battery`** —
   BMS cell temperature lookup, where `batteryCompoundId` is

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Web login for accounts that need the v2 FoxESS login.** Some accounts are only known to FoxESS's newer login, so entering web credentials failed with "Username not found" (errno 41030) and real-time data could not be used. The web credentials form now has a **Web Login** choice. **Automatic** (the default, also for existing installs) tries the original login first and the v2 login only if the username is unknown there; **v1** or **v2** always uses that one.
+
 ## 1.0.24-beta.3
 
 (beta.2 was not published.)

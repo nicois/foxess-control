@@ -139,6 +139,7 @@ from .const import (
     CONF_MIN_POWER_CHANGE,
     CONF_POLLING_INTERVAL,
     CONF_SCHEDULER_HANDBACK,
+    CONF_WEB_LOGIN_VERSION,
     CONF_WEB_PASSWORD,
     CONF_WEB_USERNAME,
     CONF_WORK_MODE_ENTITY,
@@ -151,6 +152,7 @@ from .const import (
     DEFAULT_MIN_SOC_ON_GRID,
     DEFAULT_POLLING_INTERVAL,
     DEFAULT_SCHEDULER_HANDBACK,
+    DEFAULT_WEB_LOGIN_VERSION,
     DOMAIN,
     PLATFORMS,
     WS_MODE_ALWAYS,
@@ -1165,7 +1167,13 @@ async def _connect_realtime_ws(hass: HomeAssistant) -> None:
     if web_session is None:
         _sim = os.environ.get("FOXESS_SIMULATOR_URL")
         web_session = FoxESSWebSession(
-            username, password_md5, base_url=_sim, session=async_get_clientsession(hass)
+            username,
+            password_md5,
+            base_url=_sim,
+            session=async_get_clientsession(hass),
+            login_version=entry.data.get(
+                CONF_WEB_LOGIN_VERSION, DEFAULT_WEB_LOGIN_VERSION
+            ),
         )
         dd.web_session = web_session
 
@@ -1581,6 +1589,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             entry.data[CONF_WEB_PASSWORD],
             base_url=_sim,
             session=async_get_clientsession(hass),
+            login_version=entry.data.get(
+                CONF_WEB_LOGIN_VERSION, DEFAULT_WEB_LOGIN_VERSION
+            ),
         )
         dd.web_session = web_session
 

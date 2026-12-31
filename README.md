@@ -76,6 +76,8 @@ The web portal API uses an obfuscated signature algorithm (shipped as a WebAssem
 
 > **Architecture note:** The WebAssembly signing uses `wasmtime`, which ships prebuilt wheels only for 64-bit x86_64 and arm64 (aarch64). On **32-bit ARM** (armv7/armhf) `wasmtime` cannot be installed, so the optional web-credentials / real-time WebSocket feature is unavailable there — but the integration itself loads and works normally on cloud-API polling. (`wasmtime` is only imported when web credentials are actually configured, so a missing wheel never blocks the integration from loading.)
 
+FoxESS has two web logins, and some accounts are only known to the newer (v2) one, which [foxesscloud.com/v2](https://www.foxesscloud.com/v2/login) uses. **Web Login** is set to **Automatic** by default: it tries the original (v1) login first, and the v2 login only if FoxESS does not know your username there. Choose **v1** or **v2** to always use the same one. Existing installs need no change.
+
 You can enter either your raw password or its MD5 hash. If you prefer not to type your password into the HA UI, generate the hash beforehand:
 
 ```bash
