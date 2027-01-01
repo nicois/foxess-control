@@ -62,6 +62,8 @@ from .const import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from homeassistant.config_entries import ConfigEntry
     from homeassistant.core import HomeAssistant
 
@@ -301,6 +303,7 @@ def detect_entities(
     hass: HomeAssistant,
     platform: str,
     name_map: dict[str, str],
+    predicate: Callable[[Any], bool] | None = None,
 ) -> dict[str, str]:
     """Auto-detect entities from the entity registry for a given platform.
 
@@ -313,6 +316,8 @@ def detect_entities(
 
     for entry in hass.config_entries.async_entries(platform):
         for entity in er.async_entries_for_config_entry(registry, entry.entry_id):
+            if predicate is not None and not predicate(entity):
+                continue
             conf_key = name_map.get(entity.original_name or "")
             if conf_key and conf_key not in detected:
                 detected[conf_key] = entity.entity_id

@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any
+from collections.abc import Mapping
+from typing import Any
 
 import requests
 import voluptuous as vol
@@ -14,6 +15,8 @@ from homeassistant.config_entries import (
     OptionsFlow,
 )
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
     SelectOptionDict,
@@ -82,9 +85,6 @@ from .smart_battery.config_flow_base import (
     entity_mapping_schema,
 )
 
-if TYPE_CHECKING:
-    from collections.abc import Mapping
-
 # Map foxess_modbus original_name → our CONF_* key.
 _MODBUS_NAME_MAP: dict[str, str] = {
     "Work Mode": CONF_WORK_MODE_ENTITY,
@@ -101,6 +101,96 @@ _MODBUS_NAME_MAP: dict[str, str] = {
     "Feed-in Power": CONF_FEEDIN_POWER_ENTITY,
     "Max Grid Export Limit": CONF_EXPORT_LIMIT_ENTITY,
 }
+
+
+def _configured_serial(entry: ConfigEntry) -> str | None:
+    """Return the inverter serial stored on a config entry, if any.
+
+    ``ConfigEntry.data`` is a ``MappingProxyType``, not a ``dict``.
+    Treating only a plain dict as readable made the serial look missing,
+    so any foxess_modbus entry (including another site's) was treated as
+    this inverter.
+    """
+    data = entry.data
+    raw = data.get(CONF_DEVICE_SERIAL) if isinstance(data, Mapping) else None
+    if isinstance(raw, str) and raw.strip():
+        return raw.strip()
+    return None
+
+
+def _entity_belongs_to_serial(hass: HomeAssistant, entity: Any, serial: str) -> bool:
+    """True when a foxess_modbus entity belongs to *serial*.
+
+    A device ``serial_number`` is authoritative. Otherwise the serial has
+    to appear in the entity or device identity. Entities that cannot be
+    tied to this serial are excluded, so another site's inverter is not
+    pre-filled into the mapping form.
+    """
+    wanted = serial.strip().upper()
+    device = None
+    device_id = getattr(entity, "device_id", None)
+    if isinstance(device_id, str) and device_id:
+        device = dr.async_get(hass).async_get(device_id)
+    if device is not None:
+        recorded = getattr(device, "serial_number", None)
+        if isinstance(recorded, str) and recorded.strip():
+            return recorded.strip().upper() == wanted
+    parts: list[str] = []
+    for value in (
+        getattr(entity, "unique_id", None),
+        getattr(entity, "entity_id", None),
+        getattr(entity, "original_name", None),
+        getattr(device, "name", None) if device is not None else None,
+        getattr(device, "name_by_user", None) if device is not None else None,
+    ):
+        if isinstance(value, str) and value:
+            parts.append(value)
+    if device is not None:
+        for ident in getattr(device, "identifiers", ()) or ():
+            if not isinstance(ident, tuple | list):
+                continue
+            for part in ident:
+                if isinstance(part, str) and part:
+                    parts.append(part)
+    return wanted in " ".join(parts).upper()
+
+
+def _suggest_foxess_modbus_entities(
+    hass: HomeAssistant, entry: ConfigEntry
+) -> dict[str, str]:
+    """Suggest foxess_modbus entities for an existing config entry.
+
+    Entities matching the serial take priority. If none match, suggest the
+    only inverter when there is one; with several, leave the choice to the user.
+    """
+    serial = _configured_serial(entry)
+    if serial:
+        matched = detect_entities(
+            hass,
+            "foxess_modbus",
+            _MODBUS_NAME_MAP,
+            lambda entity: _entity_belongs_to_serial(hass, entity, serial),
+        )
+        if matched:
+            return matched
+
+    # One foxess_modbus config entry can contain several inverters, each
+    # registered as its own device.
+    registry = er.async_get(hass)
+    inverters: set[tuple[str, str]] = set()
+    for modbus_entry in hass.config_entries.async_entries("foxess_modbus"):
+        for entity in er.async_entries_for_config_entry(
+            registry, modbus_entry.entry_id
+        ):
+            device_id = getattr(entity, "device_id", None)
+            if isinstance(device_id, str) and device_id:
+                inverters.add(("device", device_id))
+            else:
+                inverters.add(("entry", modbus_entry.entry_id))
+
+    if len(inverters) <= 1:
+        return detect_entities(hass, "foxess_modbus", _MODBUS_NAME_MAP)
+    return {}
 
 
 def _detect_foxess_modbus_entities(
@@ -881,7 +971,7 @@ class FoxessControlOptionsFlow(OptionsFlow):
                 data={**self._init_data, **_drop_blank_entities(user_input)}
             )
 
-        detected = _detect_foxess_modbus_entities(self.hass)
+        detected = _suggest_foxess_modbus_entities(self.hass, self._config_entry)
         schema = entity_mapping_schema(self._config_entry, detected)
 
         return self.async_show_form(
