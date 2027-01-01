@@ -47,6 +47,7 @@ from tests.e2e.conftest import (
     _worker_id,
     allocate_free_port,
     reclaim_stale_containers,
+    wait_for_container,
 )
 from tests.e2e.ha_client import HAClient
 
@@ -665,6 +666,7 @@ def ha_e2e(
             os.chmod(os.path.join(root, d), 0o777)
 
     sim_port = foxess_sim.url.rsplit(":", 1)[1]
+    output = tempfile.TemporaryFile()  # noqa: SIM115 - closed with the test
     proc = subprocess.Popen(
         [
             "podman",
@@ -684,13 +686,13 @@ def ha_e2e(
             f"FOXESS_SIMULATOR_URL=http://host.containers.internal:{sim_port}",
             CONTAINER_IMAGE,
         ],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        stdout=output,
+        stderr=output,
     )
 
     try:
         ha = HAClient(f"http://localhost:{ha_port}", E2E_TOKEN)
-        ha.wait_ready(timeout_s=120)
+        wait_for_container(ha, proc, output)
         deadline = time.monotonic() + 120
         while time.monotonic() < deadline:
             try:
@@ -714,6 +716,7 @@ def ha_e2e(
     except BaseException:
         _stop_container(name)
         _kill_process(proc)
+        output.close()
         shutil.rmtree(tmpdir, ignore_errors=True)
         raise
 
@@ -757,6 +760,7 @@ def ha_e2e(
         pass
     _stop_container(name)
     _kill_process(proc)
+    output.close()
     shutil.rmtree(tmpdir, ignore_errors=True)
 
 

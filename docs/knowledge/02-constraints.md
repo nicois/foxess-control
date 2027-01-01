@@ -652,8 +652,8 @@ one machine cannot collide, whether they run from the same checkout
 or different ones. Any cleanup step must be able to *prove* a
 resource belongs to this run (or to a run that is provably dead)
 before removing it; a name-prefix match is not proof. Host ports must
-come from the OS (bind port 0) combined with an exclusive claim held
-for the life of the run — never from a hash of a path, which can
+be confirmed free by the OS, lie outside its ephemeral range, and be
+held by an exclusive claim for the life of the run — never from a hash of a path, which can
 collide silently.
 **Rationale**: `tests/e2e/conftest.py` named containers
 `ha-e2e-{PYTEST_XDIST_WORKER}` and the `ha_e2e` fixture removed that
@@ -668,7 +668,9 @@ setup) against `2 passed, 2 skipped` for the run that won. Separately,
 `_find_free_port()` probed a port and released it before `podman run -p`
 bound it, so a concurrent probe could be handed the same port —
 measured at 6 concurrent processes x 50 ports producing duplicates in
-5 of 6 rounds. Host isolation is not a nicety here: this repo is
+5 of 6 rounds. And a port inside the ephemeral range can be taken by any
+outgoing connection before podman binds it (reproduced 2027-01-01), so a
+test failed at setup with nothing else running. Host isolation is not a nicety here: this repo is
 developed with many worktrees on one machine, and a soak run is
 expected to overlap an E2E run.
 **Violation consequence**: Cascades of unattributable E2E failures
@@ -681,7 +683,7 @@ run pid + worker id), `::container_is_reclaimable` (ownership proof),
 (OS probe + host-wide claim registry under a file lock);
 `tests/soak/conftest.py` (same helpers, `ha-soak` prefix);
 `.githooks/pre-push` (no blanket `name=ha-e2e-` stop);
-`tests/test_e2e_container_isolation.py` (29 tests)
+`tests/test_e2e_container_isolation.py` (32 tests)
 
 ### C-032: Reproduce failure before fixing
 **Priority enforced**: P-007 (engineering process integrity) —
