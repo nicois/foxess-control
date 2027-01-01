@@ -42,6 +42,7 @@ from .const import (
     CONF_FEEDIN_ENERGY_ENTITY,
     CONF_FEEDIN_POWER_ENTITY,
     CONF_GRID_CONSUMPTION_POWER_ENTITY,
+    CONF_INVERTER_POWER,
     CONF_LOADS_POWER_ENTITY,
     CONF_LOCAL_TOKEN,
     CONF_LOCAL_URL,
@@ -104,6 +105,18 @@ def _detect_foxess_modbus_entities(
 ) -> dict[str, str]:
     """Auto-detect foxess_modbus entities from the entity registry."""
     return detect_entities(hass, "foxess_modbus", _MODBUS_NAME_MAP)
+
+
+def _drop_blank_entities(data: dict[str, Any]) -> dict[str, Any]:
+    """Remove entity mappings that were cleared in the form."""
+    cleaned = dict(data)
+    for key in ENTITY_KEYS:
+        if key == CONF_INVERTER_POWER:
+            continue
+        value = cleaned.get(key)
+        if value is None or (isinstance(value, str) and not value.strip()):
+            cleaned.pop(key, None)
+    return cleaned
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -841,7 +854,9 @@ class FoxessControlOptionsFlow(OptionsFlow):
     ) -> ConfigFlowResult:
         """Configure foxess_modbus entity mappings."""
         if user_input is not None:
-            return self.async_create_entry(data={**self._init_data, **user_input})
+            return self.async_create_entry(
+                data={**self._init_data, **_drop_blank_entities(user_input)}
+            )
 
         detected = _detect_foxess_modbus_entities(self.hass)
         schema = entity_mapping_schema(self._config_entry, detected)
