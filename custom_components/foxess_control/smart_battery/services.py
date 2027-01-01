@@ -51,6 +51,7 @@ from .const import (
 from .domain_data import get_domain_data
 from .events import SERVICE_CALL, emit_event, emit_schedule_write, normalise_inputs
 from .listeners import (
+    _get_bms_temperature,
     _get_current_soc,
     _get_net_consumption,
     _has_export_limit_entity,
@@ -382,6 +383,7 @@ def register_services(
                 start=start,
                 headroom=headroom,
                 taper_profile=get_domain_data(hass, domain).taper_profile,
+                bms_temp_c=_get_bms_temperature(hass, domain),
                 feedin_energy_limit_kwh=feedin_energy_limit,
                 grid_export_limit_w=int(
                     _get_entry_option(
@@ -580,6 +582,7 @@ def register_services(
                 start=start,
                 headroom=headroom,
                 taper_profile=get_domain_data(hass, domain).taper_profile,
+                bms_temp_c=_get_bms_temperature(hass, domain),
             )
             should_defer = now < deferred_start
 

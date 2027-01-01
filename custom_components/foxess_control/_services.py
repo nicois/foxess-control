@@ -75,6 +75,7 @@ from .smart_battery.algorithms import (
 from .smart_battery.algorithms import (
     compute_safe_schedule_end as _compute_safe_schedule_end,
 )
+from .smart_battery.listeners import _get_bms_temperature
 from .smart_battery.reconcile import CommandKind
 from .smart_battery.services import (
     resolve_start_end as _resolve_start_end,
@@ -427,6 +428,7 @@ def _register_services(hass: HomeAssistant) -> None:
                 start=start,
                 headroom=headroom,
                 taper_profile=_get_taper_profile(hass),
+                bms_temp_c=_get_bms_temperature(hass, DOMAIN),
                 feedin_energy_limit_kwh=feedin_energy_limit,
                 grid_export_limit_w=_cfg(hass).grid_export_limit_w,
             )
@@ -686,6 +688,7 @@ def _register_services(hass: HomeAssistant) -> None:
                 start=start,
                 headroom=headroom,
                 taper_profile=_get_taper_profile(hass),
+                bms_temp_c=_get_bms_temperature(hass, DOMAIN),
             )
             should_defer = now < deferred_start
 

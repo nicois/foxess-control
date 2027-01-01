@@ -92,7 +92,7 @@ numbers.
 | `net_consumption_kw` | kW (float) | derived | `current_load_kw − current_solar_kw`. Negative values (solar excess) are treated as zero. |
 | `battery_capacity_kwh` | kWh | static config | Nameplate or user-tuned. |
 | `inverter_max_power_w` | watts | static config | Hardware ceiling for charge power. |
-| `bms_temp_c` | °C (float, optional) | inverter / coordinator | Per-tick. Drives the temperature factor in the taper model. May be `None` — algorithm degrades to factor 1.0. |
+| `bms_temp_c` | °C (float, optional) | inverter / coordinator | Per-tick. Drives the temperature factor in the taper model. May be `None` — algorithm degrades to factor 1.0. Below 11 °C with nothing learned, planning assumes 0.45; the reachability check does not (D-079). |
 | `taper_profile` | observed acceptance histogram | persisted store | Loaded once per HA boot, updated each tick the listener decides to record (gated by D-012 / D-015). May be empty for a fresh install. |
 | `headroom` | fraction (e.g. 0.10 for 10 %) | session config | Both a time-buffer and a power-multiplier; default 10 %. |
 | `min_power_change_w` | watts | session config | Hysteresis on power adjustments — small adjustments are skipped. Default 500 W. Also drives the trajectory-tolerance band. |
@@ -696,6 +696,9 @@ listener passes `save_every = 3`, the discharge listener `save_every
 Cite: D-012.
 
 ### 5.5 The 10-minute stability gate — D-015
+
+An SoC observation is first divided by the temperature factor, so the cold is
+not learned a second time as SoC taper (D-079).
 
 Temperature observations are **gated** more strictly than SoC
 observations: a temperature point is recorded **only after the actual

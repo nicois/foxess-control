@@ -319,7 +319,11 @@
         "description": "Entrez vos identifiants de l'API FoxESS Cloud. Si vous utilisez plutôt l'intégration foxess_modbus, vous pouvez fonctionner sans clé API cloud — voir la documentation.",
         "data": {
           "api_key": "Clé API",
-          "device_serial": "Numéro de série de l'appareil"
+          "device_serial": "Numéro de série de l'appareil",
+          "cloud_region": "Région du compte"
+        },
+        "data_description": {
+          "cloud_region": "Choisissez où votre compte FoxESS et votre clé API ont été créés. Une clé ne fonctionne que dans sa propre région."
         }
       },
       "entity": {
@@ -392,7 +396,11 @@
         "title": "FoxESS Cloud",
         "description": "Connecter cet onduleur via l'API FoxESS Cloud. Vos entités, historique, tableaux de bord et réglages sont conservés, ainsi que les réglages de la passerelle pour revenir en arrière.",
         "data": {
-          "api_key": "Clé API"
+          "api_key": "Clé API",
+          "cloud_region": "Région du compte"
+        },
+        "data_description": {
+          "cloud_region": "Choisissez où votre compte FoxESS et votre clé API ont été créés. Une clé ne fonctionne que dans sa propre région."
         }
       }
     },
@@ -557,6 +565,12 @@
         "auto": "Automatique (v1, sinon v2)",
         "v1": "v1",
         "v2": "v2"
+      }
+    },
+    "cloud_region": {
+      "options": {
+        "global": "Monde, y compris l'Europe et l'Australie (foxesscloud.com)",
+        "north_america": "Amérique du Nord (portal.foxesscloud.us)"
       }
     }
   }

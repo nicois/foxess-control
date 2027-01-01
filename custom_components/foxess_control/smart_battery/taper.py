@@ -50,9 +50,16 @@ MIN_TEMP_TRUST_COUNT = 3
 TEMP_NEIGHBOR_RANGE = 3
 
 # Version of the recording rule a stored profile was learned with.
-# 2: only a shortfall against the request is taper (issue #50).  Version 1
-# profiles recorded every paced tick as taper and are discarded on load.
-PROFILE_VERSION = 2
+# 2: only a shortfall against the request is taper (issue #50).
+# 3: a shortfall in the cold is not also stored as SoC taper (issue #70).
+# Profiles learned by an earlier rule are discarded on load.
+PROFILE_VERSION = 3
+
+# Below this battery temperature (°C), charging is assumed to be limited to
+# this fraction of maximum until the battery has shown otherwise (issue #70).
+# Too low a guess starts a charge early; none at all misses the target.
+COLD_CHARGE_BELOW_C = 11
+COLD_CHARGE_RATIO = 0.45
 
 
 @dataclass
@@ -74,23 +81,103 @@ class TaperProfile:
 
     # -- Recording ----------------------------------------------------------
 
-    def record_charge(self, soc: float, requested_w: int, actual_w: float) -> None:
+    # ``temp_c`` takes out the part the temperature explains, so that the SoC
+    # bins hold only what is left.  Without it a cold night is learned twice,
+    # and once as something that outlasts the cold (issue #70).
+
+    def record_charge(
+        self,
+        soc: float,
+        requested_w: int,
+        actual_w: float,
+        temp_c: float | None = None,
+    ) -> None:
         """Record a charge taper observation."""
-        self._record(self.charge, soc, requested_w, actual_w)
+        factor = self.charge_temp_factor(temp_c)
+        self._record(self.charge, soc, requested_w, actual_w, factor)
 
-    def record_discharge(self, soc: float, requested_w: int, actual_w: float) -> None:
+    def record_discharge(
+        self,
+        soc: float,
+        requested_w: int,
+        actual_w: float,
+        temp_c: float | None = None,
+    ) -> None:
         """Record a discharge taper observation."""
-        self._record(self.discharge, soc, requested_w, actual_w)
+        factor = self.discharge_temp_factor(temp_c)
+        self._record(self.discharge, soc, requested_w, actual_w, factor)
 
-    def raise_charge_floor(self, soc: float, max_power_w: int, actual_w: float) -> None:
+    def raise_charge_floor(
+        self,
+        soc: float,
+        max_power_w: int,
+        actual_w: float,
+        temp_c: float | None = None,
+    ) -> None:
         """The BMS accepted at least *actual_w* of charge at *soc*."""
-        self._raise_floor(self.charge, soc, max_power_w, actual_w)
+        factor = self.charge_temp_factor(temp_c)
+        self._raise_floor(self.charge, soc, max_power_w, actual_w, factor)
 
     def raise_discharge_floor(
-        self, soc: float, max_power_w: int, actual_w: float
+        self,
+        soc: float,
+        max_power_w: int,
+        actual_w: float,
+        temp_c: float | None = None,
     ) -> None:
         """The BMS delivered at least *actual_w* of discharge at *soc*."""
-        self._raise_floor(self.discharge, soc, max_power_w, actual_w)
+        factor = self.discharge_temp_factor(temp_c)
+        self._raise_floor(self.discharge, soc, max_power_w, actual_w, factor)
+
+    def raise_charge_temp_floor(
+        self, temp_c: float, soc: float, max_power_w: int, actual_w: float
+    ) -> None:
+        """The BMS accepted at least *actual_w* of charge at *temp_c*."""
+        self._raise_temp_floor(
+            self.charge_temp,
+            temp_c,
+            self.charge_temp_factor(temp_c),
+            self._ratio(self.charge, soc),
+            max_power_w,
+            actual_w,
+        )
+
+    def raise_discharge_temp_floor(
+        self, temp_c: float, soc: float, max_power_w: int, actual_w: float
+    ) -> None:
+        """The BMS delivered at least *actual_w* of discharge at *temp_c*."""
+        self._raise_temp_floor(
+            self.discharge_temp,
+            temp_c,
+            self.discharge_temp_factor(temp_c),
+            self._ratio(self.discharge, soc),
+            max_power_w,
+            actual_w,
+        )
+
+    @staticmethod
+    def _raise_temp_floor(
+        bins: dict[int, TaperBin],
+        temp_c: float,
+        factor: float,
+        soc_ratio: float,
+        max_power_w: int,
+        actual_w: float,
+    ) -> None:
+        """Replace a temperature factor shown to be too low.
+
+        Trusted at once: unlike a shortfall, which has other causes, power
+        that was accepted cannot be noise.
+        """
+        if max_power_w < MIN_REQUESTED_W or actual_w < MIN_ACTUAL_W:
+            return
+        shown = min(MAX_RATIO, actual_w / max_power_w / soc_ratio)
+        if shown <= factor:
+            return
+        bucket = max(-20, min(60, int(temp_c)))
+        existing = bins.get(bucket)
+        count = existing.count if existing is not None else 0
+        bins[bucket] = TaperBin(ratio=shown, count=max(count, MIN_TEMP_TRUST_COUNT))
 
     @staticmethod
     def _raise_floor(
@@ -98,6 +185,7 @@ class TaperProfile:
         soc: float,
         max_power_w: int,
         actual_w: float,
+        temp_factor: float,
     ) -> None:
         """Lift an existing bin to a known lower bound on its ratio.
 
@@ -110,7 +198,7 @@ class TaperProfile:
         existing = bins.get(bucket)
         if existing is None:
             return
-        floor = max(MIN_RATIO, min(MAX_RATIO, actual_w / max_power_w))
+        floor = max(MIN_RATIO, min(MAX_RATIO, actual_w / max_power_w / temp_factor))
         if existing.ratio < floor:
             bins[bucket] = TaperBin(ratio=floor, count=existing.count)
 
@@ -120,6 +208,7 @@ class TaperProfile:
         soc: float,
         requested_w: int,
         actual_w: float,
+        temp_factor: float,
     ) -> None:
         if requested_w < MIN_REQUESTED_W:
             return
@@ -127,7 +216,7 @@ class TaperProfile:
             # Implausibly low — likely a sensor error or unit mismatch,
             # not genuine BMS taper.  Skip to avoid corrupting the profile.
             return
-        raw_ratio = actual_w / requested_w
+        raw_ratio = actual_w / requested_w / temp_factor
         ratio = max(MIN_RATIO, min(MAX_RATIO, raw_ratio))
         bucket = int(soc)
         bucket = max(0, min(100, bucket))
@@ -255,9 +344,21 @@ class TaperProfile:
 
     # -- Temperature factor -------------------------------------------------
 
-    def charge_temp_factor(self, temp_c: float | None) -> float:
-        """Temperature adjustment factor for charging."""
-        return self._temp_factor(self.charge_temp, temp_c)
+    def charge_temp_factor(
+        self, temp_c: float | None, *, learned_only: bool = False
+    ) -> float:
+        """Temperature adjustment factor for charging.
+
+        A cold battery that has not been seen charging is assumed to be slow,
+        unless *learned_only*: a guess must not be reported as a fact.
+        """
+        if learned_only or temp_c is None or int(temp_c) >= COLD_CHARGE_BELOW_C:
+            return self._temp_factor(self.charge_temp, temp_c)
+        # BMS limits step at a temperature, so warmer bins say nothing here.
+        cold = {t: b for t, b in self.charge_temp.items() if t < COLD_CHARGE_BELOW_C}
+        if any(b.count >= MIN_TEMP_TRUST_COUNT for b in cold.values()):
+            return self._temp_factor(cold, temp_c)
+        return COLD_CHARGE_RATIO
 
     def discharge_temp_factor(self, temp_c: float | None) -> float:
         """Temperature adjustment factor for discharging."""
@@ -281,13 +382,11 @@ class TaperProfile:
                     if b is not None and b.count >= MIN_TEMP_TRUST_COUNT:
                         return b.ratio
 
-        # Edge extrapolation
+        # Edge extrapolation, only towards the cold: it gets no better there,
+        # but a limit seen in the cold says nothing about a warm battery.
         trusted = [k for k, v in bins.items() if v.count >= MIN_TEMP_TRUST_COUNT]
-        if trusted:
-            if bucket > max(trusted):
-                return bins[max(trusted)].ratio
-            if bucket < min(trusted):
-                return bins[min(trusted)].ratio
+        if trusted and bucket < min(trusted):
+            return bins[min(trusted)].ratio
 
         return 1.0  # no data — assume no temperature effect
 
@@ -300,6 +399,8 @@ class TaperProfile:
         capacity_kwh: float,
         max_power_w: int,
         temp_c: float | None = None,
+        *,
+        learned_only: bool = False,
     ) -> float:
         """Estimate hours to charge from *current_soc* to *target_soc*.
 
@@ -312,7 +413,7 @@ class TaperProfile:
             target_soc,
             capacity_kwh,
             max_power_w,
-            temp_factor=self.charge_temp_factor(temp_c),
+            temp_factor=self.charge_temp_factor(temp_c, learned_only=learned_only),
         )
 
     def estimate_discharge_hours(

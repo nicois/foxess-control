@@ -31,6 +31,16 @@ intended consumers.
 | Open API | `open.foxesscloud.com` | `/op/v0/*` | Yes (FoxESS public docs) | API key + HMAC-MD5 signature | Schedule management, polled telemetry |
 | Web-portal API | `www.foxesscloud.com` | `/dew/v0/*`, `/basic/v0/*` | No (extracted from web-portal JS) | Username + MD5(password) → session token + WASM signature | Real-time WebSocket, BMS cell temperature |
 
+### Regions
+
+North American accounts are on `portal.foxesscloud.us`; every other known
+account is on `www.foxesscloud.com`. An API key only works on the portal it
+was made on: the other answers **HTTP 401 with an empty body**, as it does for
+any invalid key, not with an `errno`. Paths and request signing are the same,
+and on 2027-01-01 both served identical web-portal scripts and
+`signature.wasm`. The US web login and live data have not been tested with an
+account.
+
 ### Which surface do I need?
 
 For most automation use cases — including a multi-tenant SaaS that

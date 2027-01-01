@@ -678,7 +678,8 @@ def _record_taper_observation(
     is the BMS limiting: ``actual / max_power_w`` is recorded.  A met
     request only shows the limit is at least that, so it lifts a lower
     bin and creates none, except at full power where it measures "no
-    taper".  Temperature taper needs a shortfall sustained for
+    taper".  It also replaces a temperature factor shown to be too low.
+    Temperature taper needs a shortfall sustained for
     ``TEMP_STABILITY_SECONDS``; *interval_seconds* is the tick interval
     (300 for charge, 60 for discharge).
     """
@@ -703,8 +704,16 @@ def _record_taper_observation(
         request_w is not None and request_w >= max_power_w * TEMP_DEFICIT_THRESHOLD
     )
 
+    bms_temp = _get_bms_temperature(hass, domain)
+    # record_fn_name is "record_charge" or "record_discharge"; its
+    # temperature counterparts follow the same naming.
+    raise_fn_name = record_fn_name.replace("record_", "raise_")
+    if not shortfall and bms_temp is not None:
+        getattr(taper, raise_fn_name + "_temp_floor")(
+            bms_temp, soc, max_power_w, actual_w
+        )
     if shortfall or full_power:
-        getattr(taper, record_fn_name)(soc, max_power_w, actual_w)
+        getattr(taper, record_fn_name)(soc, max_power_w, actual_w, bms_temp)
         emit_event(
             _LOGGER,
             TAPER_UPDATE,
@@ -715,8 +724,7 @@ def _record_taper_observation(
             actual_w=actual_w,
         )
     else:
-        floor_fn = record_fn_name.replace("record_", "raise_") + "_floor"
-        getattr(taper, floor_fn)(soc, max_power_w, actual_w)
+        getattr(taper, raise_fn_name + "_floor")(soc, max_power_w, actual_w, bms_temp)
 
     if shortfall:
         cur_state["taper_deficit_streak"] = cur_state.get("taper_deficit_streak", 0) + 1
@@ -724,13 +732,8 @@ def _record_taper_observation(
         cur_state["taper_deficit_streak"] = 0
 
     streak_seconds = cur_state["taper_deficit_streak"] * interval_seconds
-    if streak_seconds >= TEMP_STABILITY_SECONDS:
-        bms_temp = _get_bms_temperature(hass, domain)
-        if bms_temp is not None:
-            # record_fn_name is "record_charge" or "record_discharge"
-            # temp method is "record_charge_temp" or "record_discharge_temp"
-            temp_fn_name = record_fn_name + "_temp"
-            getattr(taper, temp_fn_name)(bms_temp, soc, max_power_w, actual_w)
+    if streak_seconds >= TEMP_STABILITY_SECONDS and bms_temp is not None:
+        getattr(taper, record_fn_name + "_temp")(bms_temp, soc, max_power_w, actual_w)
 
     cur_state["taper_tick"] = cur_state.get("taper_tick", 0) + 1
     if cur_state["taper_tick"] % save_every == 0:

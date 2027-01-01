@@ -1,8 +1,20 @@
 # Changelog
 
-## Unreleased
+## 1.0.24-beta.6
 
 ### Fixed
+- **Smart charge starts early enough when the battery is cold (issue #70).** A cold battery accepts much less power, but until the integration had seen that for itself, it planned for full power. One 9.6 kWh battery at 8 °C ended at 87 % instead of 98 %. Below 11 °C it now assumes 45 % of the charge power until your battery has shown what it can take. If yours copes better with cold, charging starts earlier than needed for the first few cold nights. This needs the battery temperature, so web credentials must be set.
+- **Cold is no longer counted twice, or remembered when it is warm (issue #70).** A cold night was learned both as a limit of the cold and as a limit at those charge levels. The next cold night was planned far too cautiously, and so were later warm ones. The learned profile is discarded once on upgrade, because the two cannot be separated afterwards.
+- **The battery forecast allows for the battery's temperature.**
+- **Options changed while the integration is starting now take effect.** Options saved in the first several seconds after a start or reload, for example a second change made soon after the first, were stored but ignored until the next reload. The integration now reloads once it has finished starting.
+
+## 1.0.24-beta.5
+
+### Added
+- **North American accounts (beta, issue #46).** Setup now asks for the **Account region**. Choose **North America** if your account and API key were created on portal.foxesscloud.us. Sensors, control, the web login and live data then use that portal. We have no account there, so this is untested against the real service. Existing entries stay on the global portal.
+
+### Fixed
+- **A refused API key is no longer reported as a network problem.** FoxESS answers a wrong key with HTTP 401, and setup then asked you to check your network connection. It now says to check the API key and serial number.
 - **The work mode is right when Mode Scheduler is off (issue #20, FoxESS Cloud).** `sensor.foxess_work_mode` always came from the schedule, so with Mode Scheduler off it could show an old group's mode, such as ForceCharge, that the inverter was not in. It now shows the inverter's own work mode, including `PeakShaving`, which is a new state of the sensor. A change made in the FoxESS app can take up to 15 minutes plus one poll to appear. This adds about 100 to 200 API calls a day, and up to one more per poll during a session.
 
 ## 1.0.24-beta.4

@@ -319,7 +319,11 @@
         "description": "Wprowadź dane uwierzytelniające API FoxESS Cloud. Jeśli zamiast tego używasz integracji foxess_modbus, możesz działać bez klucza API w chmurze — zobacz dokumentację.",
         "data": {
           "api_key": "Klucz API",
-          "device_serial": "Numer seryjny urządzenia"
+          "device_serial": "Numer seryjny urządzenia",
+          "cloud_region": "Region konta"
+        },
+        "data_description": {
+          "cloud_region": "Wybierz, gdzie utworzono konto FoxESS i klucz API. Klucz działa tylko w swoim regionie."
         }
       },
       "entity": {
@@ -392,7 +396,11 @@
         "title": "FoxESS Cloud",
         "description": "Połącz ten falownik przez API FoxESS Cloud. Encje, historia, pulpity i ustawienia zostają zachowane, podobnie jak ustawienia bramki na potrzeby powrotu.",
         "data": {
-          "api_key": "Klucz API"
+          "api_key": "Klucz API",
+          "cloud_region": "Region konta"
+        },
+        "data_description": {
+          "cloud_region": "Wybierz, gdzie utworzono konto FoxESS i klucz API. Klucz działa tylko w swoim regionie."
         }
       }
     },
@@ -557,6 +565,12 @@
         "auto": "Automatycznie (v1, w razie potrzeby v2)",
         "v1": "v1",
         "v2": "v2"
+      }
+    },
+    "cloud_region": {
+      "options": {
+        "global": "Globalny, w tym Europa i Australia (foxesscloud.com)",
+        "north_america": "Ameryka Północna (portal.foxesscloud.us)"
       }
     }
   }

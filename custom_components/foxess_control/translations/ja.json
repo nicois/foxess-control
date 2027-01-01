@@ -323,7 +323,11 @@
         "description": "FoxESS Cloud API の認証情報を入力してください。代わりに foxess_modbus 統合を使用する場合は、クラウド API キーなしで動作できます — ドキュメントを参照してください。",
         "data": {
           "api_key": "API キー",
-          "device_serial": "デバイスシリアル番号"
+          "device_serial": "デバイスシリアル番号",
+          "cloud_region": "アカウントの地域"
+        },
+        "data_description": {
+          "cloud_region": "FoxESS アカウントと API キーを作成した地域を選択してください。キーは作成した地域でのみ使用できます。"
         }
       },
       "entity": {
@@ -396,7 +400,11 @@
         "title": "FoxESS Cloud",
         "description": "FoxESS Cloud API 経由でこのインバーターに接続します。エンティティ、履歴、ダッシュボード、設定は保持され、元に戻せるようゲートウェイの設定も保持されます。",
         "data": {
-          "api_key": "API キー"
+          "api_key": "API キー",
+          "cloud_region": "アカウントの地域"
+        },
+        "data_description": {
+          "cloud_region": "FoxESS アカウントと API キーを作成した地域を選択してください。キーは作成した地域でのみ使用できます。"
         }
       }
     },
@@ -561,6 +569,12 @@
         "auto": "自動(v1、不可の場合はv2)",
         "v1": "v1",
         "v2": "v2"
+      }
+    },
+    "cloud_region": {
+      "options": {
+        "global": "グローバル（ヨーロッパ、オーストラリアを含む）(foxesscloud.com)",
+        "north_america": "北米 (portal.foxesscloud.us)"
       }
     }
   }

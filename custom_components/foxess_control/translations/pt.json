@@ -319,7 +319,11 @@
         "description": "Introduza as credenciais da API FoxESS Cloud. Se utilizar a integração foxess_modbus em vez disso, pode funcionar sem uma chave API na nuvem — consulte a documentação.",
         "data": {
           "api_key": "Chave API",
-          "device_serial": "Número de série do dispositivo"
+          "device_serial": "Número de série do dispositivo",
+          "cloud_region": "Região da conta"
+        },
+        "data_description": {
+          "cloud_region": "Escolha onde a sua conta FoxESS e a chave API foram criadas. Uma chave só funciona na sua própria região."
         }
       },
       "entity": {
@@ -392,7 +396,11 @@
         "title": "FoxESS Cloud",
         "description": "Ligue este inversor através da API FoxESS Cloud. As suas entidades, histórico, painéis e definições são mantidos, tal como as definições do gateway para voltar atrás.",
         "data": {
-          "api_key": "Chave API"
+          "api_key": "Chave API",
+          "cloud_region": "Região da conta"
+        },
+        "data_description": {
+          "cloud_region": "Escolha onde a sua conta FoxESS e a chave API foram criadas. Uma chave só funciona na sua própria região."
         }
       }
     },
@@ -557,6 +565,12 @@
         "auto": "Automático (v1, senão v2)",
         "v1": "v1",
         "v2": "v2"
+      }
+    },
+    "cloud_region": {
+      "options": {
+        "global": "Global, incluindo Europa e Austrália (foxesscloud.com)",
+        "north_america": "América do Norte (portal.foxesscloud.us)"
       }
     }
   }

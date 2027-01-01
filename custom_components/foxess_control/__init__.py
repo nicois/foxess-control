@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import datetime
 import logging
-import os
 import time as _time
 import uuid
 from functools import partial
@@ -129,6 +128,7 @@ from ._schedule_ownership import async_setup_ownership, ownership_store
 from ._schedule_reconcile import (
     reconcile_schedule as reconcile_schedule,
 )
+from .cloud_region import cloud_base_url, cloud_ws_url
 from .const import (
     BACKEND_LOCAL,
     CONF_API_KEY,
@@ -1165,11 +1165,10 @@ async def _connect_realtime_ws(hass: HomeAssistant) -> None:
     # Get or create web session (reused across discharge sessions)
     web_session: FoxESSWebSession | None = dd.web_session
     if web_session is None:
-        _sim = os.environ.get("FOXESS_SIMULATOR_URL")
         web_session = FoxESSWebSession(
             username,
             password_md5,
-            base_url=_sim,
+            base_url=cloud_base_url(entry.data),
             session=async_get_clientsession(hass),
             login_version=entry.data.get(
                 CONF_WEB_LOGIN_VERSION, DEFAULT_WEB_LOGIN_VERSION
@@ -1208,9 +1207,6 @@ async def _connect_realtime_ws(hass: HomeAssistant) -> None:
         # and _stop_realtime_ws handles the final cleanup.
         patch_data(coordinator, {"_data_source": "api"})
 
-    _sim = os.environ.get("FOXESS_SIMULATOR_URL")
-    _ws_url = _sim.replace("http://", "ws://") + "/dew/v0/wsmaitian" if _sim else None
-
     def _should_reconnect() -> bool:
         # The autonomous reconnect loop's single reconciliation point:
         # reconnect only when the start-gate still authorises the WS.
@@ -1238,7 +1234,7 @@ async def _connect_realtime_ws(hass: HomeAssistant) -> None:
         web_session,
         on_data,
         on_disconnect,
-        ws_url=_ws_url,
+        ws_url=cloud_ws_url(entry.data),
         should_reconnect=_should_reconnect,
         additional_pv=_additional_pv,
     )
@@ -1458,8 +1454,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             reset_reason = None
             if raw_taper and _TaperProfile.is_outdated(raw_taper):
                 reset_reason = (
-                    "was learned by an earlier rule that counted paced "
-                    "power as battery taper (issue #50)"
+                    "was learned by an earlier rule that mistook paced power "
+                    "or the cold for battery taper (issues #50, #70)"
                 )
             elif raw_taper and not profile.is_plausible():
                 reset_reason = (
@@ -1476,11 +1472,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             profile = _TaperProfile()
         dd.taper_profile = profile
 
-    entity_map = _build_entity_map(entry.options)
+    # Reload when options change.  From before they are first used: the rest
+    # of setup takes several API calls, and options saved during it would
+    # otherwise be stored but not applied.  This setup keeps to one set of
+    # them, so the listener can still tell what changed.
+    entry.async_on_unload(entry.add_update_listener(_async_update_options))
+    options = dict(entry.options)
+
+    entity_map = _build_entity_map(options)
     entity_mode = bool(entity_map)
     api_key = entry.data.get(CONF_API_KEY, "")
-
-    sim_url = os.environ.get("FOXESS_SIMULATOR_URL")
 
     local_mode = entry.data.get(CONF_BACKEND) == BACKEND_LOCAL
 
@@ -1497,13 +1498,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         except LocalGatewayError as err:
             raise ConfigEntryNotReady(f"Local gateway [{err.code}]: {err}") from err
     elif api_key:
-        client = FoxESSClient(api_key, base_url=sim_url)
+        client = FoxESSClient(api_key, base_url=cloud_base_url(entry.data))
         from .domain_data import build_config
 
         inverter = Inverter(
             client,
             entry.data[CONF_DEVICE_SERIAL],
-            schedule_api_version=build_config(dict(entry.options)).schedule_api_version,
+            schedule_api_version=build_config(options).schedule_api_version,
         )
         try:
             await hass.async_add_executor_job(lambda: inverter.max_power_w)
@@ -1529,7 +1530,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         default_poll = DEFAULT_ENTITY_POLLING_INTERVAL
     else:
         default_poll = DEFAULT_POLLING_INTERVAL
-    polling_interval = int(entry.options.get(CONF_POLLING_INTERVAL, default_poll))
+    polling_interval = int(options.get(CONF_POLLING_INTERVAL, default_poll))
 
     if entity_map:
         for var_name, (entity_id, expected_unit) in entity_map.items():
@@ -1573,7 +1574,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     from .domain_data import build_config
 
     dd.config = build_config(
-        dict(entry.options),
+        options,
         inverter_max_power_w=inverter.max_power_w if inverter else None,
     )
 
@@ -1583,11 +1584,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if entry.data.get(CONF_WEB_USERNAME) and dd.web_session is None and not local_mode:
         from .foxess.web_session import FoxESSWebSession
 
-        _sim = os.environ.get("FOXESS_SIMULATOR_URL")
         web_session = FoxESSWebSession(
             entry.data[CONF_WEB_USERNAME],
             entry.data[CONF_WEB_PASSWORD],
-            base_url=_sim,
+            base_url=cloud_base_url(entry.data),
             session=async_get_clientsession(hass),
             login_version=entry.data.get(
                 CONF_WEB_LOGIN_VERSION, DEFAULT_WEB_LOGIN_VERSION
@@ -1825,9 +1825,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _on_ha_stop)
     )
 
-    # Reload entry when options change (picks up new polling interval)
-    entry.async_on_unload(entry.add_update_listener(_async_update_options))
-
     return True
 
 
@@ -1844,7 +1841,12 @@ async def _async_update_options(hass: HomeAssistant, entry: ConfigEntry) -> None
     crash-recovery pass would otherwise write the stale floor to the device
     first, and the re-capture would then read back the number we had just
     written, laundering the integration's value into the user's.
+
+    A change made while the entry is still being set up waits for that to
+    finish, because only then is ``dd.config`` sure to hold the old options.
     """
+    async with entry.setup_lock:
+        pass
     try:
         from ._min_soc_capture import async_recapture_on_opt_in
 

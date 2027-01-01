@@ -175,6 +175,22 @@ If it is off, "not applying schedule changes" is then raised, rightly.
 show. With the switch on and no group in force the mode is still unknown.
 **Traces**: C-020; `tests/test_work_mode_scheduler_off.py`
 
+### D-078: The account's region is chosen at setup
+**Decision**: Setup asks for the account's region and stores it on the entry.
+`cloud_region.py` turns it into the address used by the Open API, the web
+login and the WebSocket. An entry without a region is global.
+**Context**: Issue #46. North American API keys are refused by
+`www.foxesscloud.com`.
+**Rationale**: A refused key does not say why, so trying each portal in turn
+would send the user's key to a portal it does not belong to and could not
+tell a wrong key from a wrong region.
+**Priority served**: P-005 (Operational transparency)
+**Trades against**: none
+**Classification**: other
+**Known limits**: Untested with a North American account. Changing an entry's
+region means adding it again, or switching it to the local gateway and back.
+**Traces**: C-020; `tests/test_cloud_region.py`
+
 ### D-072: Live data only from the plant holding our serial
 **Decision**: With one plant on the account, use it. With several, resolve
 the plant containing the inverter's serial (device list, device detail, then

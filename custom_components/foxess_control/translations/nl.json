@@ -323,7 +323,11 @@
         "description": "Voer uw FoxESS Cloud API-inloggegevens in. Als u in plaats daarvan de foxess_modbus-integratie gebruikt, kunt u zonder cloud-API-sleutel werken — zie de documentatie.",
         "data": {
           "api_key": "API-sleutel",
-          "device_serial": "Serienummer apparaat"
+          "device_serial": "Serienummer apparaat",
+          "cloud_region": "Accountregio"
+        },
+        "data_description": {
+          "cloud_region": "Kies waar uw FoxESS-account en API-sleutel zijn aangemaakt. Een sleutel werkt alleen in zijn eigen regio."
         }
       },
       "entity": {
@@ -396,7 +400,11 @@
         "title": "FoxESS Cloud",
         "description": "Verbind deze omvormer via de FoxESS Cloud API. Je entiteiten, geschiedenis, dashboards en instellingen blijven behouden, en ook de gateway-instellingen om terug te schakelen.",
         "data": {
-          "api_key": "API-sleutel"
+          "api_key": "API-sleutel",
+          "cloud_region": "Accountregio"
+        },
+        "data_description": {
+          "cloud_region": "Kies waar uw FoxESS-account en API-sleutel zijn aangemaakt. Een sleutel werkt alleen in zijn eigen regio."
         }
       }
     },
@@ -561,6 +569,12 @@
         "auto": "Automatisch (v1, anders v2)",
         "v1": "v1",
         "v2": "v2"
+      }
+    },
+    "cloud_region": {
+      "options": {
+        "global": "Wereldwijd, inclusief Europa en Australië (foxesscloud.com)",
+        "north_america": "Noord-Amerika (portal.foxesscloud.us)"
       }
     }
   }

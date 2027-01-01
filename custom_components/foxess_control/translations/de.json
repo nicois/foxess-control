@@ -319,7 +319,11 @@
         "description": "Geben Sie Ihre FoxESS Cloud API-Anmeldedaten ein. Wenn Sie stattdessen die foxess_modbus-Integration verwenden, können Sie ohne Cloud-API-Schlüssel arbeiten — siehe Dokumentation.",
         "data": {
           "api_key": "API-Schlüssel",
-          "device_serial": "Geräte-Seriennummer"
+          "device_serial": "Geräte-Seriennummer",
+          "cloud_region": "Kontoregion"
+        },
+        "data_description": {
+          "cloud_region": "Wählen Sie, wo Ihr FoxESS-Konto und Ihr API-Schlüssel erstellt wurden. Ein Schlüssel funktioniert nur in seiner eigenen Region."
         }
       },
       "entity": {
@@ -392,7 +396,11 @@
         "title": "FoxESS Cloud",
         "description": "Diesen Wechselrichter über die FoxESS Cloud API verbinden. Entitäten, Verlauf, Dashboards und Einstellungen bleiben erhalten, ebenso die Gateway-Einstellungen für den Rückwechsel.",
         "data": {
-          "api_key": "API-Schlüssel"
+          "api_key": "API-Schlüssel",
+          "cloud_region": "Kontoregion"
+        },
+        "data_description": {
+          "cloud_region": "Wählen Sie, wo Ihr FoxESS-Konto und Ihr API-Schlüssel erstellt wurden. Ein Schlüssel funktioniert nur in seiner eigenen Region."
         }
       }
     },
@@ -557,6 +565,12 @@
         "auto": "Automatisch (v1, sonst v2)",
         "v1": "v1",
         "v2": "v2"
+      }
+    },
+    "cloud_region": {
+      "options": {
+        "global": "Global, einschließlich Europa und Australien (foxesscloud.com)",
+        "north_america": "Nordamerika (portal.foxesscloud.us)"
       }
     }
   }

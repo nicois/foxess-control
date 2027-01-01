@@ -128,6 +128,31 @@ the SoC ratio: `temp_factor = (actual/max_power) / soc_ratio`.
 **Traces**: C-014;
 `tests/test_taper.py::TestRecordChargeTemp`, `tests/test_taper.py::TestTempFactor`
 
+### D-079: A cold battery nobody has seen charging is assumed to be slow
+**Decision**: Below 11 °C, with no trusted charge observation from the cold,
+the temperature factor for charging is 0.45. Each SoC observation is divided
+by the temperature factor before it is stored. A met request at a temperature
+raises that temperature's factor to what was accepted. Temperature bins
+extrapolate towards the cold only.
+**Context**: Issue #70. With an empty profile a 9.6 kWh battery at 8 °C was
+planned at 5 kW, took 2.25 kW, and ended at 87 % of a 98 % target. D-014
+divided SoC out of the temperature bins but not the reverse, so a cold night
+was stored twice: planned at 0.2 the next night, and at 0.45 once warm.
+**Rationale**: Starting too early costs little; starting too late misses the
+target. Shortfalls are the only thing otherwise learned, so without the
+raising rule a battery that copes with cold would keep the guess for ever.
+The reachability check (C-022) uses learned factors only: a guess must not be
+reported as an unreachable target.
+**Priority served**: P-003 (Meet the user's energy target)
+**Trades against**: P-004: a battery that copes with cold starts early until
+it has been seen charging
+**Classification**: pacing
+**Known limits**: Both numbers come from one battery. Needs the BMS
+temperature, so FoxESS web credentials. The plan uses the temperature at the
+time and does not expect the battery to warm up while charging.
+**Alternatives considered**: a higher headroom: starts early on warm nights too
+**Traces**: C-022; `tests/test_cold_battery.py`
+
 ### D-015: 10-minute stability gate for temperature observations
 **Decision**: Temperature data points are only recorded after the inverter
 has delivered < 95% of requested power for 10 consecutive minutes (measured
@@ -161,9 +186,10 @@ duration — only temperature recording needs the 10-minute streak.
 
 ## Edge Cases
 
-- **Empty profile**: All ratios return 1.0 (no taper assumed).
+- **Empty profile**: All ratios return 1.0 (no taper assumed), except for
+  charging below 11 °C (D-079).
 - **Corrupt profile on load**: Auto-reset via plausibility check.
 - **SoC > 100 or < 0**: Clamped to [0, 100] bucket.
 - **No BMS temperature**: All temp factors return 1.0 (transparent fallback).
-- **Cold temp with empty SoC profile**: SoC ratio defaults to 1.0, so temp
+- **Cold temp with empty SoC profile**: SoC ratio defaults to 1.0, so the temp
   factor captures the full observed taper until SoC data accumulates.
