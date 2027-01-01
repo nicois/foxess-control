@@ -3,6 +3,9 @@
 ## Unreleased
 
 ### Fixed
+- **Smart charge starts early enough when the battery is cold (issue #70).** A cold battery accepts much less power, but until the integration had seen that for itself, it planned for full power. One 9.6 kWh battery at 8 °C ended at 87 % instead of 98 %. Below 11 °C it now assumes 45 % of the charge power until your battery has shown what it can take. If yours copes better with cold, charging starts earlier than needed for the first few cold nights. This needs the battery temperature, so web credentials must be set.
+- **Cold is no longer counted twice, or remembered when it is warm (issue #70).** A cold night was learned both as a limit of the cold and as a limit at those charge levels. The next cold night was planned far too cautiously, and so were later warm ones. The learned profile is discarded once on upgrade, because the two cannot be separated afterwards.
+- **The battery forecast allows for the battery's temperature.**
 - **Options changed while the integration is starting now take effect.** Options saved in the first several seconds after a start or reload, for example a second change made soon after the first, were stored but ignored until the next reload. The integration now reloads once it has finished starting.
 
 ## 1.0.24-beta.5

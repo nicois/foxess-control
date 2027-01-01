@@ -185,6 +185,8 @@ def _buffered_charge_hours(
     pre-refactor: the minimum of the integrated taper hours and the
     median-ratio linear estimate is used (see that function's
     docstring for the rationale on why median-ratio is the floor).
+    The temperature factor is the learned one only: the guess for an
+    unknown cold battery (issue #70) must not declare a target unreachable.
     """
     energy_needed_kwh = (target_soc - current_soc) / 100.0 * battery_capacity_kwh
     if energy_needed_kwh <= 0:
@@ -207,6 +209,7 @@ def _buffered_charge_hours(
             battery_capacity_kwh,
             int(effective_charge_kw * 1000),
             temp_c=bms_temp_c,
+            learned_only=True,
         )
         # Median-ratio linear estimate: represents a typical (non-outlier)
         # scenario across the traversed range.  Combines with the
@@ -215,7 +218,7 @@ def _buffered_charge_hours(
         median_ratio = _median_trusted_charge_ratio(
             taper_profile, int(current_soc), int(target_soc)
         )
-        temp_factor = taper_profile.charge_temp_factor(bms_temp_c)
+        temp_factor = taper_profile.charge_temp_factor(bms_temp_c, learned_only=True)
         effective_ratio = max(0.05, min(1.0, median_ratio * temp_factor))
         median_hours = energy_needed_kwh / (effective_charge_kw * effective_ratio)
         charge_hours = min(integrated_hours, median_hours)

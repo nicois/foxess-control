@@ -731,12 +731,14 @@ def project_soc_series(
     taper_profile: TaperProfile | None = None,
     max_power_w: int = 0,
     capacity_kwh: float = 0.0,
+    bms_temp_c: float | None = None,
 ) -> list[dict[str, Any]]:
     """Project a SoC series from *start* to *end*.
 
     When *taper_profile* is provided with *max_power_w* and *capacity_kwh*,
     the effective power (and thus SoC rate) varies per SoC bucket based on
-    observed BMS charge/discharge acceptance ratios.
+    observed BMS charge/discharge acceptance ratios, at the battery's
+    present temperature.
     """
     points: list[dict[str, Any]] = []
     t = start
@@ -754,9 +756,9 @@ def project_soc_series(
         if use_taper:
             assert taper_profile is not None
             if direction > 0:
-                ratio = taper_profile.charge_ratio(cur_soc)
+                ratio = taper_profile.charge_ratio(cur_soc, bms_temp_c)
             else:
-                ratio = taper_profile.discharge_ratio(cur_soc)
+                ratio = taper_profile.discharge_ratio(cur_soc, bms_temp_c)
             effective_rate = power_to_soc_rate(max_power_w * ratio, capacity_kwh)
         else:
             effective_rate = rate_per_sec
@@ -798,6 +800,7 @@ def build_forecast(
     now = dt_util.now()
     capacity_kwh = get_battery_capacity_kwh(hass, domain)
     taper = get_domain_data(hass, domain).taper_profile
+    bms_temp = _get_bms_temp(hass, domain)
 
     if cs is not None:
         soc = get_interpolated_soc(hass, domain)
@@ -839,6 +842,7 @@ def build_forecast(
             taper_profile=taper,
             max_power_w=forecast_power_w,
             capacity_kwh=capacity_kwh,
+            bms_temp_c=bms_temp,
         )
 
     if ds is not None:
@@ -880,6 +884,7 @@ def build_forecast(
             taper_profile=taper,
             max_power_w=power_w,
             capacity_kwh=capacity_kwh,
+            bms_temp_c=bms_temp,
         )
 
     return []

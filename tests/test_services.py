@@ -37,6 +37,7 @@ from custom_components.foxess_control.domain_data import (
     build_config,
 )
 from custom_components.foxess_control.foxess.inverter import Inverter
+from custom_components.foxess_control.smart_battery.taper import TaperProfile
 
 from .conftest import _get_handler
 
@@ -2866,6 +2867,54 @@ class TestHandleSmartCharge:
         assert state["charging_started"] is False
         assert state["groups"] is None
         assert state["last_power_w"] == 0
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(("temp", "starts_now"), [(20.0, False), (8.7, True)])
+    async def test_first_decision_allows_for_a_cold_battery(
+        self, temp: float, starts_now: bool
+    ) -> None:
+        """Issue #70: only the listener did, up to 5 minutes later."""
+        inv = MagicMock(spec=Inverter)
+        inv.max_power_w = 10500
+        inv.get_schedule.return_value = {"enable": 0, "groups": []}
+        hass = _make_hass(
+            inverter=inv,
+            battery_capacity_kwh=27.0,
+            coordinator_data={"SoC": 20.0, "bmsBatteryTemperature": temp},
+        )
+        hass.data[DOMAIN].taper_profile = TaperProfile()
+
+        from custom_components.foxess_control import _register_services
+
+        _register_services(hass)
+        handler = _get_handler(hass, "smart_charge")
+
+        with (
+            patch(
+                "custom_components.foxess_control.smart_battery.listeners.dt_util.now",
+                return_value=datetime.datetime(2026, 4, 7, 2, 0, 0),
+            ),
+            patch(
+                "custom_components.foxess_control.smart_battery.listeners.async_track_point_in_time",
+                return_value=MagicMock(),
+            ),
+            patch(
+                "custom_components.foxess_control.smart_battery.listeners.async_track_time_interval",
+                return_value=MagicMock(),
+            ),
+        ):
+            await handler(
+                _make_call(
+                    {
+                        "start_time": datetime.time(2, 0),
+                        "end_time": datetime.time(6, 0),
+                        "target_soc": 80,
+                    }
+                )
+            )
+
+        state = hass.data[DOMAIN].smart_charge_state
+        assert state["charging_started"] is starts_now
 
     @pytest.mark.asyncio
     async def test_smart_charge_immediate_when_window_tight(self) -> None:

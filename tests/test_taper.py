@@ -287,6 +287,10 @@ class TestSerialization:
         assert tp.charge == {}
         assert tp.discharge == {}
 
+    def test_profile_that_counted_the_cold_twice_is_discarded(self) -> None:
+        data = {"version": 2, "charge": {"19": [0.45, 3]}}
+        assert TaperProfile.from_stored(data).charge == {}
+
     def test_serialized_keys_are_strings(self) -> None:
         """HA Store uses JSON which requires string keys."""
         tp = TaperProfile()
@@ -421,11 +425,11 @@ class TestTempFactor:
         assert tp.charge_temp_factor(-10.0) == 0.6
 
     def test_edge_extrapolation_warm(self) -> None:
-        """Above all data, uses warmest bin."""
+        """Above all data, a limit seen in the cold no longer applies (#70)."""
         tp = TaperProfile()
         tp.charge_temp[30] = TaperBin(ratio=0.9, count=5)
         # 50 is well above 30, outside neighbor range
-        assert tp.charge_temp_factor(50.0) == 0.9
+        assert tp.charge_temp_factor(50.0) == 1.0
 
     def test_none_temp_returns_1(self) -> None:
         tp = TaperProfile()

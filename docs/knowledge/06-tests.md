@@ -904,3 +904,4 @@ files verify operational correctness, display logic, and setup plumbing.
 | `test_smart_battery_algorithms.py::TestDischargePowerPeakSafetyFloor` (5 tests) | Peak safety floor |
 | `test_work_mode_scheduler_off.py` (12 tests) | Work mode while Mode Scheduler is off (issue #20, D-077) |
 | `test_cloud_region.py` (11 tests) | Regional portal address, throttle, setup and translations (issue #46, D-078) |
+| `test_cold_battery.py` (11 tests) | Planning and learning with a cold battery (issue #70, D-079) |

@@ -1454,8 +1454,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             reset_reason = None
             if raw_taper and _TaperProfile.is_outdated(raw_taper):
                 reset_reason = (
-                    "was learned by an earlier rule that counted paced "
-                    "power as battery taper (issue #50)"
+                    "was learned by an earlier rule that mistook paced power "
+                    "or the cold for battery taper (issues #50, #70)"
                 )
             elif raw_taper and not profile.is_plausible():
                 reset_reason = (
