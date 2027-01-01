@@ -1,12 +1,12 @@
 # Changelog
 
-## Unreleased
+## 1.0.24-beta.4
 
 ### Added
-- **Web login for accounts that need the v2 FoxESS login.** Some accounts are only known to FoxESS's newer login, so entering web credentials failed with "Username not found" (errno 41030) and real-time data could not be used. The web credentials form now has a **Web Login** choice. **Automatic** (the default, also for existing installs) tries the original login first and the v2 login only if the username is unknown there; **v1** or **v2** always uses that one.
+- **Web login for accounts that need the v2 FoxESS login (issue #67, PR #68, thanks @Pieh0).** Some accounts are only known to FoxESS's newer login, so entering web credentials failed with "Username not found" (errno 41030) and real-time data could not be used. The web credentials form now has a **Web Login** choice. **Automatic** (the default, also for existing installs) tries the original login first and the v2 login only if the username is unknown there; **v1** or **v2** always uses that one.
 
 ### Fixed
-- **A schedule group you switched off now always stays off (FoxESS Cloud).** If you switched a group off after its window had ended for the day, or Home Assistant first saw it off at that time, starting or ending a session or clearing one kind of override switched it back on, and it ran again the next day. The integration wrongly assumed that FoxESS switches groups off after their window. Groups are now written back as they were read. The local gateway was not affected.
+- **A schedule group you switched off now always stays off (issue #31; FoxESS Cloud).** If you switched a group off after its window had ended for the day, or Home Assistant first saw it off at that time, starting or ending a session or clearing one kind of override switched it back on, and it ran again the next day. The integration wrongly assumed that FoxESS switches groups off after their window. Groups are now written back as they were read. The local gateway was not affected.
 
 ## 1.0.24-beta.3
 
