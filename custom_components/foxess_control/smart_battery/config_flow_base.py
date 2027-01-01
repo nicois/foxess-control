@@ -222,6 +222,11 @@ def entity_mapping_schema(
     *detected* / built-in defaults.
     """
     opts = config_entry.options if config_entry is not None else {}
+    # Saving this form always stores the inverter power, so from then on an
+    # empty field is the user's choice. Suggesting a cleared work mode again
+    # would turn entity mode back on at the next save.
+    if CONF_INVERTER_POWER in opts:
+        detected = {}
 
     def _entity_field(conf_key: str) -> vol.Optional:
         # A suggested value, not a default: an empty default ("") would be

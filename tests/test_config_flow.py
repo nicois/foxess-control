@@ -553,6 +553,36 @@ class TestSchemaBuildersNoEntry:
         }
         assert suggested[CONF_WORK_MODE_ENTITY] == "select.wm"
 
+    def test_cleared_mapping_is_not_suggested_again(self) -> None:
+        """Clearing the work mode returns to cloud control. Suggesting it again
+        would switch entity mode back on at the next save of any option.
+        """
+        from custom_components.foxess_control.smart_battery.config_flow_base import (
+            entity_mapping_schema,
+        )
+
+        detected = {
+            CONF_WORK_MODE_ENTITY: "select.wm",
+            CONF_SOC_ENTITY: "sensor.detected",
+        }
+        entry = MagicMock()
+
+        def suggested(options: dict[str, object]) -> dict[str, object]:
+            entry.options = options
+            return {
+                str(key): (key.description or {}).get("suggested_value")
+                for key in entity_mapping_schema(entry, detected).schema
+            }
+
+        # Options saved, but the mapping form never was: still help out.
+        first = suggested({CONF_MIN_SOC_ON_GRID: 20})
+        assert first[CONF_WORK_MODE_ENTITY] == "select.wm"
+
+        saved = entity_mapping_schema(None, {})({CONF_SOC_ENTITY: "sensor.mine"})
+        again = suggested(saved)
+        assert again[CONF_WORK_MODE_ENTITY] is None
+        assert again[CONF_SOC_ENTITY] == "sensor.mine"
+
     def test_entity_mapping_schema_accepts_all_fields_empty(self) -> None:
         """Issue #33: a cloud entry with foxess_modbus installed could not
         save its options, because every empty entity field defaulted to ""
