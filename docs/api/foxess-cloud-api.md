@@ -559,7 +559,9 @@ Response (`result`):
 }
 ```
 
-The top-level `enable` flag is the master scheduler switch. The
+The top-level `enable` flag reflects the schedule. Whether it follows
+the master switch is **unverified**; read the switch from
+`scheduler/get/flag` (below). The
 groups list contains all configured slots, including unused
 "placeholder" slots (recognisable by `workMode: "Invalid"` and
 `enable: 0`) that the inverter pre-allocates. Group dicts also
@@ -586,7 +588,7 @@ against real hardware — so the integration enables it explicitly before
 writing groups rather than relying on the coupling.
 
 Schedule groups are **inert while the switch is off**: the inverter
-ignores the group list and behaves as SelfUse. This is a silent failure —
+ignores the group list and follows its own `WorkMode` setting. This is a silent failure —
 `scheduler/enable` still answers `errno 0` and `scheduler/get` still
 returns the groups — so a client that assumes the coupling writes
 schedules that never fire, with nothing to show the user. Verifying the

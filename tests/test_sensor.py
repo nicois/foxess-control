@@ -2873,9 +2873,10 @@ class TestWorkModeSensorOptionsCoverage:
             "FoxESSWorkModeSensor must declare _attr_options so HA's "
             "automation editor knows the valid set of work-mode states."
         )
-        assert set(sensor._attr_options) == {m.value for m in WorkMode}, (
-            f"_attr_options={sensor._attr_options!r} must equal "
-            f"the WorkMode enum values {[m.value for m in WorkMode]!r}."
+        assert set(sensor._attr_options) == {*WorkMode, "PeakShaving"}, (
+            f"_attr_options={sensor._attr_options!r} must equal the WorkMode "
+            f"enum values {[m.value for m in WorkMode]!r} plus PeakShaving, "
+            f"which the inverter reports with Mode Scheduler off (#20)."
         )
 
     def test_options_sourced_from_workmode_enum_not_hardcoded(self) -> None:
@@ -2889,12 +2890,11 @@ class TestWorkModeSensorOptionsCoverage:
         coordinator.data = None
         sensor = FoxESSWorkModeSensor(coordinator, _make_entry())
         expected = {m.value for m in WorkMode}
-        assert set(sensor._attr_options or ()) == expected
+        assert expected <= set(sensor._attr_options or ())
 
     @pytest.mark.parametrize(
         "work_mode",
-        [m.value for m in WorkMode],
-        ids=[m.name for m in WorkMode],
+        [*(m.value for m in WorkMode), "PeakShaving"],
     )
     def test_native_value_for_every_workmode_is_in_options(
         self, work_mode: str

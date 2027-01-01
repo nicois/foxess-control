@@ -154,9 +154,26 @@ session started or a window opened.
 **Priority served**: P-005 (Operational transparency)
 **Trades against**: none
 **Classification**: other
-**Known limits**: Like the poll, it ignores the Mode Scheduler master switch
-(issue #20). Edits made in the app show only after the next poll.
+**Known limits**: Edits made in the app show only after the next poll.
 **Traces**: C-020; `tests/test_inverter.py`, `tests/test_coordinator.py`
+
+### D-077: With Mode Scheduler off, show the inverter's own work mode
+**Decision**: Each poll learns from `scheduler/get/flag` whether the master
+switch is on, at most every 15 minutes and again after any write of ours.
+While it is off, `_work_mode` is the device's `WorkMode` setting and the
+schedule's groups are ignored. A failed read keeps the last answer.
+**Context**: Issue #20. Groups stay in the schedule while the switch is off,
+so the sensor showed a mode the inverter was not in.
+**Rationale**: The `enable` in the `scheduler/get` reply would cost no call,
+but whether it follows the switch is unverified. A schedule write assumes the
+switch is on, so a session still shows at once (D-071); the next poll checks.
+If it is off, "not applying schedule changes" is then raised, rightly.
+**Priority served**: P-005 (Operational transparency)
+**Trades against**: about 100 to 200 API calls a day, more during sessions
+**Classification**: other
+**Known limits**: A change made in the app can take 15 minutes plus a poll to
+show. With the switch on and no group in force the mode is still unknown.
+**Traces**: C-020; `tests/test_work_mode_scheduler_off.py`
 
 ### D-072: Live data only from the plant holding our serial
 **Decision**: With one plant on the account, use it. With several, resolve

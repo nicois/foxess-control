@@ -451,12 +451,12 @@ The integration polls inverter data at a configurable interval and creates the f
 | `sensor.foxess_grid_current` | Grid current | A |
 | `sensor.foxess_grid_frequency` | Grid frequency | Hz |
 | `sensor.foxess_eps_power` | EPS / backup output power | kW |
-| `sensor.foxess_work_mode` | Current inverter work mode. Enum sensor — valid states (`SelfUse`, `ForceCharge`, `ForceDischarge`, `Backup`, `Feedin`) appear as a dropdown in HA's automation editor when used as a state trigger or condition. | — |
+| `sensor.foxess_work_mode` | Current inverter work mode. Enum sensor — valid states (`SelfUse`, `ForceCharge`, `ForceDischarge`, `Backup`, `Feedin`, `PeakShaving`) appear as a dropdown in HA's automation editor when used as a state trigger or condition. | — |
 | `sensor.foxess_data_freshness` | Current data source. Enum sensor — valid states (`ws`, `api`, `modbus`) appear as a dropdown in HA's automation editor. Also exposes `last_update` and `age_seconds` attributes. | — |
 
 The cumulative energy sensors use `SensorStateClass.TOTAL_INCREASING` and are compatible with Home Assistant's Energy Dashboard.
 
-These sensors update automatically and are always available (not dependent on an active smart operation). They are backed by Home Assistant's `DataUpdateCoordinator`, so all entities update atomically from a single poll. In cloud mode, the work mode sensor makes an additional API call per poll cycle to read the active schedule. In entity mode, work mode is read from the mapped select entity.
+These sensors update automatically and are always available (not dependent on an active smart operation). They are backed by Home Assistant's `DataUpdateCoordinator`, so all entities update atomically from a single poll. In cloud mode, the work mode sensor makes an additional API call per poll cycle to read the active schedule. Every 15 minutes, and after each schedule change it makes, it also checks whether Mode Scheduler is on; while it is off, the sensor shows the inverter's own work mode, so a change made in the FoxESS app can take up to 15 minutes plus one poll to appear. In entity mode, work mode is read from the mapped select entity.
 
 > **Note:** Diagnostic-only sensors (temperatures, voltages, currents, grid frequency, EPS, throughput) are categorised as `DIAGNOSTIC` so they don't clutter default dashboards. Rarely-used sensors (PV1-PV4, battery voltage/current, ambient/inverter temp, grid current/frequency, EPS, throughput) are disabled by default — enable them in Settings > Devices > Entities as needed.
 

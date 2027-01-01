@@ -392,7 +392,7 @@ class FoxESSDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         try:
             mode = self.inverter.get_current_mode()
-            data["_work_mode"] = mode.value if mode is not None else None
+            data["_work_mode"] = str(mode) if mode is not None else None
         except Exception:
             _LOGGER.debug("Failed to fetch work mode, skipping", exc_info=True)
             data["_work_mode"] = None
@@ -758,7 +758,7 @@ class FoxESSDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return
         when = now if now is not None else dt_util.now()
         mode = self.inverter.work_mode_at(when)
-        value = mode.value if mode is not None else None
+        value = str(mode) if mode is not None else None
         if self.data.get("_work_mode") == value:
             return
         merged = dict(self.data)

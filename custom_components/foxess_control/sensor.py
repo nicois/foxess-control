@@ -20,6 +20,7 @@ from homeassistant.util import dt as dt_util  # noqa: F401 — test patching tar
 from ._helpers import _dd
 from .const import CONF_DEVICE_SERIAL, CONF_WEB_USERNAME, DOMAIN
 from .coordinator import FoxESSDataCoordinator
+from .foxess.inverter import REPORTED_WORK_MODES
 from .smart_battery.logging import SessionContextFilter
 from .smart_battery.sensor_base import (
     BatteryForecastSensor as _BatteryForecastSensor,
@@ -58,7 +59,6 @@ from .smart_battery.sensor_base import (
     get_coordinator_value,
     get_soc_value,
 )
-from .smart_battery.types import WorkMode
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
@@ -767,11 +767,10 @@ class FoxESSWorkModeSensor(CoordinatorEntity[FoxESSDataCoordinator], SensorEntit
     _attr_icon = "mdi:state-machine"
     # ENUM device-class + options are required for HA's automation editor
     # to surface a dropdown of valid states when authoring a state-trigger
-    # or state-condition (C-020).  Sourcing the options from the WorkMode
-    # enum keeps a single source of truth — adding a new WorkMode value
-    # automatically propagates here.
+    # or state-condition (C-020).  They come from the WorkMode enum, plus
+    # PeakShaving, which the inverter can be in but we never schedule.
     _attr_device_class = SensorDeviceClass.ENUM
-    _attr_options = [m.value for m in WorkMode]
+    _attr_options = list(REPORTED_WORK_MODES)
 
     def __init__(
         self,

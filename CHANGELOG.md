@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **The work mode is right when Mode Scheduler is off (issue #20, FoxESS Cloud).** `sensor.foxess_work_mode` always came from the schedule, so with Mode Scheduler off it could show an old group's mode, such as ForceCharge, that the inverter was not in. It now shows the inverter's own work mode, including `PeakShaving`, which is a new state of the sensor. A change made in the FoxESS app can take up to 15 minutes plus one poll to appear. This adds about 100 to 200 API calls a day, and up to one more per poll during a session.
+
 ## 1.0.24-beta.4
 
 ### Added
