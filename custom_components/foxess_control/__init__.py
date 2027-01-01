@@ -1472,7 +1472,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             profile = _TaperProfile()
         dd.taper_profile = profile
 
-    entity_map = _build_entity_map(entry.options)
+    # Reload when options change.  From before they are first used: the rest
+    # of setup takes several API calls, and options saved during it would
+    # otherwise be stored but not applied.  This setup keeps to one set of
+    # them, so the listener can still tell what changed.
+    entry.async_on_unload(entry.add_update_listener(_async_update_options))
+    options = dict(entry.options)
+
+    entity_map = _build_entity_map(options)
     entity_mode = bool(entity_map)
     api_key = entry.data.get(CONF_API_KEY, "")
 
@@ -1497,7 +1504,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         inverter = Inverter(
             client,
             entry.data[CONF_DEVICE_SERIAL],
-            schedule_api_version=build_config(dict(entry.options)).schedule_api_version,
+            schedule_api_version=build_config(options).schedule_api_version,
         )
         try:
             await hass.async_add_executor_job(lambda: inverter.max_power_w)
@@ -1523,7 +1530,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         default_poll = DEFAULT_ENTITY_POLLING_INTERVAL
     else:
         default_poll = DEFAULT_POLLING_INTERVAL
-    polling_interval = int(entry.options.get(CONF_POLLING_INTERVAL, default_poll))
+    polling_interval = int(options.get(CONF_POLLING_INTERVAL, default_poll))
 
     if entity_map:
         for var_name, (entity_id, expected_unit) in entity_map.items():
@@ -1567,7 +1574,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     from .domain_data import build_config
 
     dd.config = build_config(
-        dict(entry.options),
+        options,
         inverter_max_power_w=inverter.max_power_w if inverter else None,
     )
 
@@ -1818,9 +1825,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _on_ha_stop)
     )
 
-    # Reload entry when options change (picks up new polling interval)
-    entry.async_on_unload(entry.add_update_listener(_async_update_options))
-
     return True
 
 
@@ -1837,7 +1841,12 @@ async def _async_update_options(hass: HomeAssistant, entry: ConfigEntry) -> None
     crash-recovery pass would otherwise write the stale floor to the device
     first, and the re-capture would then read back the number we had just
     written, laundering the integration's value into the user's.
+
+    A change made while the entry is still being set up waits for that to
+    finish, because only then is ``dd.config`` sure to hold the old options.
     """
+    async with entry.setup_lock:
+        pass
     try:
         from ._min_soc_capture import async_recapture_on_opt_in
 

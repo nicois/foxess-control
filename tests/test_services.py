@@ -11,6 +11,7 @@ import pytest
 from homeassistant.exceptions import ServiceValidationError
 
 from custom_components.foxess_control import (
+    _async_update_options,
     _get_inverter,
     async_setup,
     async_setup_entry,
@@ -216,6 +217,85 @@ class TestSetupEntry:
         assert DOMAIN in hass.data
         hass.services.async_register.assert_not_called()
         hass.config_entries.async_forward_entry_setups.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_options_changed_during_setup_are_not_lost(self) -> None:
+        """The reload listener is in place before the entities appear.
+
+        Setup still talks to the inverter after that, for 5 s per request.
+        Options saved meanwhile were stored but never applied.
+        """
+        hass = MagicMock()
+        hass.async_add_executor_job = AsyncMock(return_value=10500)
+        hass.config_entries.async_forward_entry_setups = AsyncMock()
+
+        mock_store = MagicMock()
+        mock_store.async_load = AsyncMock(return_value={})
+        mock_store.async_save = AsyncMock()
+
+        hass.data = {DOMAIN: {"_store": mock_store}}
+
+        entry = MagicMock()
+        entry.entry_id = "entry1"
+        entry.data = {CONF_API_KEY: "key", CONF_DEVICE_SERIAL: "SN001"}
+        entry.options = {}
+
+        with (
+            patch("custom_components.foxess_control.FoxESSClient"),
+            patch("custom_components.foxess_control.Inverter") as mock_inv_cls,
+            patch(
+                "custom_components.foxess_control.async_setup_ownership",
+                new_callable=AsyncMock,
+            ),
+            patch(
+                "custom_components.foxess_control._recover_sessions",
+                new_callable=AsyncMock,
+            ),
+            patch(
+                "custom_components.foxess_control.FoxESSDataCoordinator",
+            ) as mock_coord_cls,
+            patch(
+                "custom_components.foxess_control._register_card_frontend",
+                new_callable=AsyncMock,
+            ),
+        ):
+            mock_inv = MagicMock()
+            mock_inv.max_power_w = 10500
+            mock_inv_cls.return_value = mock_inv
+            mock_coord = MagicMock()
+            mock_coord.async_config_entry_first_refresh = AsyncMock()
+            mock_coord_cls.return_value = mock_coord
+
+            listening: list[bool] = []
+            hass.config_entries.async_forward_entry_setups.side_effect = (
+                lambda *_a: listening.append(entry.add_update_listener.called)
+            )
+            assert await async_setup_entry(hass, entry) is True
+
+        assert listening == [True]
+        entry.add_update_listener.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_the_options_reload_waits_for_setup_to_finish(self) -> None:
+        """Before that, the previous options may not be known yet."""
+        hass = MagicMock()
+        hass.config_entries.async_reload = AsyncMock()
+        entry = MagicMock()
+        entry.setup_lock = asyncio.Lock()
+        recapture = AsyncMock()
+        with patch(
+            "custom_components.foxess_control._min_soc_capture"
+            ".async_recapture_on_opt_in",
+            recapture,
+        ):
+            async with entry.setup_lock:
+                task = asyncio.create_task(_async_update_options(hass, entry))
+                for _ in range(5):
+                    await asyncio.sleep(0)
+                recapture.assert_not_awaited()
+                hass.config_entries.async_reload.assert_not_awaited()
+            await task
+        hass.config_entries.async_reload.assert_awaited_once_with(entry.entry_id)
 
     @pytest.mark.asyncio
     async def test_second_entry_does_not_reregister_services(self) -> None:

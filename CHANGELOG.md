@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **Options changed while the integration is starting now take effect.** Options saved in the first several seconds after a start or reload, for example a second change made soon after the first, were stored but ignored until the next reload. The integration now reloads once it has finished starting.
+
 ## 1.0.24-beta.5
 
 ### Added
