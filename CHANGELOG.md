@@ -4,6 +4,7 @@
 
 ### Fixed
 - **foxess_modbus entity fields can be cleared (PR #71, thanks @zappoo).** A field submitted as blank was rejected, so the options could not be saved.
+- **Entity suggestions no longer come from another inverter (PR #55, thanks @zappoo).** With several foxess_modbus inverters, the options form suggests only entities that match the configured serial number, or leaves the fields empty if none do.
 - **A cleared entity field stays cleared.** Clearing Work Mode returns to cloud control, but the form suggested the entity again the next time it was opened, so saving any other option switched entity control back on. Entities are now suggested only until the form has been saved once.
 
 ## 1.0.24-beta.6
