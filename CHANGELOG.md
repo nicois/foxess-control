@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.24-beta.5
 
 ### Added
 - **North American accounts (beta, issue #46).** Setup now asks for the **Account region**. Choose **North America** if your account and API key were created on portal.foxesscloud.us. Sensors, control, the web login and live data then use that portal. We have no account there, so this is untested against the real service. Existing entries stay on the global portal.
