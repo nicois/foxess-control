@@ -6,6 +6,7 @@ Subclasses :class:`SmartBatteryDomainData` with FoxESS-specific fields
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -155,6 +156,7 @@ class FoxESSControlData(SmartBatteryDomainData):
 
     # WebSocket real-time data
     realtime_ws: FoxESSRealtimeWS | None = None
+    ws_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     web_session: FoxESSWebSession | None = None
     plant_id: str | None = None
     ws_mode: str = ""
@@ -183,6 +185,9 @@ class FoxESSControlData(SmartBatteryDomainData):
     commanded_work_mode: str | None = None
     commanded_work_mode_at: str | None = None
     commanded_kind: str | None = None
+    # End of the group behind an "apply" (ISO 8601); afterwards the
+    # inverter is expected to leave the mode (issue #26).
+    commanded_until: str | None = None
 
     # Live inverter schedule captured by the startup reconcile, for the
     # diagnostics download (issue #11).  Snapshot is the groups as fetched;

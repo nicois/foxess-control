@@ -118,31 +118,73 @@ session, removed at teardown, or swept at startup. Every other group is
 kept, conflicts if it overlaps a new window, and is listed in the
 `unowned_schedule_groups` repair at startup. `clear_overrides` and
 `replace_conflicts` are explicit, so they still remove any group.
-A disabled group is written back enabled only if its window ended
-between it last being seen on and first being seen off.
+A disabled group is written back disabled.
 **Context**: Issues #47 and #31. Groups were matched by work mode alone,
 so startup deleted app-made schedules and sessions deleted or enabled the
 user's groups. One user woke to a flat battery and peak-rate import.
 **Rationale**: The schedule format has no owner field, so a separate
 record is the only evidence. It holds the window *as written*, because
-C-027 makes that differ from the session's. FoxESS itself switches a group
-off after its daily window, so "off" alone does not say who did it.
+C-027 makes that differ from the session's. A group applies every day until
+it is changed, so one that is off was switched off by somebody.
 **Priority served**: P-002 (Respect minimum state of charge), P-005
 (Operational transparency)
 **Trades against**: P-003 marginally: an overlapping user group now stops
 a session from starting instead of being replaced
 **Classification**: safety
-**Known limits**: A disabled group first seen after its window has passed
-is assumed to be FoxESS's doing until its next window shows otherwise. A
-user's change made while Home Assistant is down can be misread the same way.
-During a session, its cached copy of the schedule is rewritten on each power
-change, so edits made in the app meanwhile are lost.
+**Known limits**: During a session, its cached copy of the schedule is
+rewritten on each power change, so edits made in the app meanwhile are lost.
+**Corrected** (owner, 2026-12-30): until 1.0.24-beta.3 a group whose window
+had ended for the day was written back enabled, in the belief that FoxESS
+switches groups off after their window. It does not; the belief came from a
+guess in a commit message (76331d5), and it switched on windows the user had
+turned off.
 **Alternatives considered**:
 - Report instead of delete, without a record: rejected; our own leftovers
   (issue #11) would then never be removed.
 - Remove unrecorded groups once on upgrade: rejected; they are
   indistinguishable from the user's.
 **Traces**: C-018, C-025; `tests/test_schedule_ownership.py`
+
+### D-071: Work mode follows the cached schedule between polls
+**Decision**: The coordinator sets `_work_mode` from the inverter's cached
+schedule after each successful schedule write and at each clock minute. No
+API call is made; the REST poll still refreshes the cache.
+**Context**: Issue #22. The sensor lagged by up to a 5-minute poll when a
+session started or a window opened.
+**Priority served**: P-005 (Operational transparency)
+**Trades against**: none
+**Classification**: other
+**Known limits**: Edits made in the app show only after the next poll.
+**Traces**: C-020; `tests/test_inverter.py`, `tests/test_coordinator.py`
+
+### D-077: With Mode Scheduler off, show the inverter's own work mode
+**Decision**: Each poll learns from `scheduler/get/flag` whether the master
+switch is on, at most every 15 minutes and again after any write of ours.
+While it is off, `_work_mode` is the device's `WorkMode` setting and the
+schedule's groups are ignored. A failed read keeps the last answer.
+**Context**: Issue #20. Groups stay in the schedule while the switch is off,
+so the sensor showed a mode the inverter was not in.
+**Rationale**: The `enable` in the `scheduler/get` reply would cost no call,
+but whether it follows the switch is unverified. A schedule write assumes the
+switch is on, so a session still shows at once (D-071); the next poll checks.
+If it is off, "not applying schedule changes" is then raised, rightly.
+**Priority served**: P-005 (Operational transparency)
+**Trades against**: about 100 to 200 API calls a day, more during sessions
+**Classification**: other
+**Known limits**: A change made in the app can take 15 minutes plus a poll to
+show. With the switch on and no group in force the mode is still unknown.
+**Traces**: C-020; `tests/test_work_mode_scheduler_off.py`
+
+### D-072: Live data only from the plant holding our serial
+**Decision**: With one plant on the account, use it. With several, resolve
+the plant containing the inverter's serial (device list, device detail, then
+each plant's module list). If none does, raise, and stay on REST polling.
+**Context**: Issue #51. `plants[0]` could be another site, so sessions could
+act on another battery's SoC.
+**Priority served**: P-002, P-005
+**Trades against**: none (losing live data beats using the wrong data)
+**Classification**: safety
+**Traces**: `foxess/inverter.py::Inverter.get_plant_id`, `tests/test_plant_id.py`
 
 ### D-068: Schedule writes default to v0, fall back to v1, and can be pinned
 **Decision**: Schedule writes go to `/op/v0/device/scheduler/enable` by
@@ -196,7 +238,9 @@ limits current to protect cell health — but this is invisible when
 only the inverter sensor (~22°C) is displayed.
 **Rationale**: The BMS temperature is operationally critical for
 understanding why charge rates are lower than expected. It's only
-available via the web portal, not the Open API. The compound ID
+available via the web portal, not the Open API. The fetch must not
+call `async_set_updated_data`, which restarts the REST poll timer and can
+starve the poll (issue #50). The compound ID
 discovery via WebSocket avoids needing the internal device UUID
 (which required a separate `/generic/v0/device/list` call that
 rejected tokens from some accounts).

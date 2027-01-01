@@ -49,6 +49,11 @@ MIN_TEMP_TRUST_COUNT = 3
 # Nearest-neighbor search range for temperature bins (°C).
 TEMP_NEIGHBOR_RANGE = 3
 
+# Version of the recording rule a stored profile was learned with.
+# 2: only a shortfall against the request is taper (issue #50).  Version 1
+# profiles recorded every paced tick as taper and are discarded on load.
+PROFILE_VERSION = 2
+
 
 @dataclass
 class TaperBin:
@@ -76,6 +81,38 @@ class TaperProfile:
     def record_discharge(self, soc: float, requested_w: int, actual_w: float) -> None:
         """Record a discharge taper observation."""
         self._record(self.discharge, soc, requested_w, actual_w)
+
+    def raise_charge_floor(self, soc: float, max_power_w: int, actual_w: float) -> None:
+        """The BMS accepted at least *actual_w* of charge at *soc*."""
+        self._raise_floor(self.charge, soc, max_power_w, actual_w)
+
+    def raise_discharge_floor(
+        self, soc: float, max_power_w: int, actual_w: float
+    ) -> None:
+        """The BMS delivered at least *actual_w* of discharge at *soc*."""
+        self._raise_floor(self.discharge, soc, max_power_w, actual_w)
+
+    @staticmethod
+    def _raise_floor(
+        bins: dict[int, TaperBin],
+        soc: float,
+        max_power_w: int,
+        actual_w: float,
+    ) -> None:
+        """Lift an existing bin to a known lower bound on its ratio.
+
+        A met request shows the limit is at least ``actual / max`` but not
+        where it is, so it never creates a bin or counts as an observation.
+        """
+        if max_power_w < MIN_REQUESTED_W or actual_w < MIN_ACTUAL_W:
+            return
+        bucket = max(0, min(100, int(soc)))
+        existing = bins.get(bucket)
+        if existing is None:
+            return
+        floor = max(MIN_RATIO, min(MAX_RATIO, actual_w / max_power_w))
+        if existing.ratio < floor:
+            bins[bucket] = TaperBin(ratio=floor, count=existing.count)
 
     @staticmethod
     def _record(
@@ -368,6 +405,7 @@ class TaperProfile:
     def to_dict(self) -> dict[str, Any]:
         """Serialize to JSON-compatible dict for HA Store."""
         result: dict[str, Any] = {
+            "version": PROFILE_VERSION,
             "charge": {str(k): [b.ratio, b.count] for k, b in self.charge.items()},
             "discharge": {
                 str(k): [b.ratio, b.count] for k, b in self.discharge.items()
@@ -396,6 +434,17 @@ class TaperProfile:
                 data.get("discharge_temp"), key_range=(-20, 60)
             ),
         )
+
+    @staticmethod
+    def is_outdated(data: dict[str, Any]) -> bool:
+        """Whether a persisted profile was learned by an older recording rule."""
+        version = data.get("version", 1)
+        return not isinstance(version, int) or version < PROFILE_VERSION
+
+    @classmethod
+    def from_stored(cls, data: dict[str, Any]) -> TaperProfile:
+        """Load a persisted profile, discarding one learned by an older rule."""
+        return cls() if cls.is_outdated(data) else cls.from_dict(data)
 
     @staticmethod
     def _deserialize_bins(raw: Any, key_range: tuple[int, int]) -> dict[int, TaperBin]:

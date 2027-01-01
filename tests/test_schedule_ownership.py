@@ -120,10 +120,15 @@ def test_session_leaves_the_users_other_groups_alone(
     assert _live(app) == before
 
 
+@pytest.mark.parametrize("hour", [1, 20])
 def test_session_does_not_switch_on_a_group_the_user_switched_off(
-    app: Inverter, inv: Inverter
+    app: Inverter, inv: Inverter, hour: int
 ) -> None:
-    """Issue #31: a disabled ForceDischarge must stay disabled (P-002)."""
+    """Issue #31: a disabled ForceDischarge must stay disabled (P-002).
+
+    Also in the evening: that its window is over for today says nothing.
+    """
+    inv.ledger.now = lambda: datetime.datetime(2026, 12, 25, hour, 0)
     app.set_schedule([_group(DISCHARGE, 16, 19, enable=0)])
 
     _start(inv, _group(CHARGE, 2, 5), CHARGE)
@@ -188,42 +193,13 @@ async def test_power_update_changes_only_our_group(
 
 
 class TestLedger:
-    """Telling FoxESS's switching-off from the user's."""
+    """Which groups are ours, and for how long."""
 
     @staticmethod
     def _ledger(at: datetime.datetime) -> ScheduleLedger:
         ledger = ScheduleLedger()
         ledger.now = lambda: at
         return ledger
-
-    @pytest.mark.parametrize(
-        ("seen_on_at", "seen_off_at", "expected"),
-        [
-            (15, 20, 1),  # its window ended in between: FoxESS did it
-            (10, 11, 0),  # nothing ended: the user did it
-            (17, 18, 0),  # switched off during its window
-        ],
-    )
-    def test_who_switched_it_off(
-        self, seen_on_at: int, seen_off_at: int, expected: int
-    ) -> None:
-        day = datetime.datetime(2026, 12, 25)
-        ledger = self._ledger(day.replace(hour=seen_on_at))
-        ledger.observe([dict(_group(DISCHARGE, 16, 19))])
-        ledger.now = lambda: day.replace(hour=seen_off_at)
-        off = _group(DISCHARGE, 16, 19, enable=0)
-        ledger.observe([dict(off)])
-        assert ledger.enable_for(off) == expected
-
-    def test_still_off_inside_its_window_means_the_user_did_it(self) -> None:
-        """An evening first sight is ambiguous; the next window settles it."""
-        off = _group(DISCHARGE, 16, 19, enable=0)
-        ledger = self._ledger(datetime.datetime(2026, 12, 25, 20))
-        ledger.observe([dict(off)])
-        assert ledger.enable_for(off) == 1
-        ledger.now = lambda: datetime.datetime(2026, 12, 26, 17)
-        ledger.observe([dict(off)])
-        assert ledger.enable_for(off) == 0
 
     def test_claim_is_dropped_once_the_group_is_gone(self) -> None:
         """Else a user's later group with the same window would look ours."""
@@ -238,16 +214,26 @@ class TestLedger:
     def test_survives_a_restart(self) -> None:
         ledger = self._ledger(datetime.datetime(2026, 12, 25, 1))
         ledger.claim(_group(CHARGE, 2, 5))
-        ledger.observe([dict(_group(DISCHARGE, 16, 19, enable=0))])
         restored = self._ledger(datetime.datetime(2026, 12, 25, 1, 1))
         restored.load(ledger.to_dict())
         assert restored.owns(_group(CHARGE, 2, 5))
-        assert restored.enable_for(_group(DISCHARGE, 16, 19, enable=0)) == 0
+
+    def test_reads_the_record_of_an_older_version(self) -> None:
+        """Up to 1.0.24-beta.3 it also held why each group was off."""
+        ledger = self._ledger(datetime.datetime(2026, 12, 25, 1, 1))
+        at = "2026-12-25T01:00:00"
+        ledger.load(
+            {
+                "claims": {"ForceCharge 02:00-05:00": at},
+                "seen": {"ForceDischarge 16:00-19:00": ["ended", at]},
+            }
+        )
+        assert ledger.owns(_group(CHARGE, 2, 5))
 
     def test_unreadable_record_is_discarded(self) -> None:
         ledger = ScheduleLedger()
-        ledger.load({"claims": {"x": "not a date"}, "seen": {}})
-        assert ledger.to_dict() == {"claims": {}, "seen": {}}
+        ledger.load({"claims": {"x": "not a date"}})
+        assert ledger.to_dict() == {"claims": {}}
 
 
 class TestPersistence:

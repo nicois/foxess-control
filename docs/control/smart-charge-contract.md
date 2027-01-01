@@ -616,8 +616,46 @@ Live observation 2026-04-24: a user's profile recorded ratio 1.0 at
 discarding all evidence of taper. Cite: META reflection
 "Taper recording denominator fix (v1.0.11-beta.1)".
 
-A re-implementer **must** use the inverter's nameplate `max_power_w`
-as the denominator regardless of the paced value sent that tick.
+A re-implementer **must** use the inverter's `max_power_w` as the
+denominator regardless of the paced value sent that tick.
+
+### 5.2a When a tick is evidence of taper — the 2026-12-30 fix
+
+The denominator alone is not enough. From 1.0.11 to 1.0.23 every
+tick recorded `actual_w / max_power_w`, so a request the battery simply
+met was learned as taper: a 2 kW paced discharge on a 10.5 kW inverter
+taught the profile that the BMS accepts 19 % at that SoC, and every
+paced tick counted toward the temperature gate (issue #50 diagnostics:
+`taper_deficit_streak` equal to `taper_tick`).
+
+A tick only *measures* the BMS limit when the battery delivered less
+than it was asked for. `request_w` is the battery power the tick asked
+for after every limit except the BMS (charge: the paced charge power;
+discharge: the formula below):
+
+| Tick | What it shows | Recorded |
+|---|---|---|
+| `actual < 0.95 · request` (shortfall) | The BMS limit is `actual / max` | EMA observation (§5.3); counts toward §5.5 |
+| `request ≥ 0.95 · max`, met | No taper at this SoC | EMA observation |
+| Otherwise (paced request met, or `request` unknown) | The limit is at least `actual / max` | An existing bin below that bound is raised to it; no bin is created, the count is unchanged |
+
+For discharge, the inverter output is `fdPwr`, or the export limit plus
+the house load when lower (the written export limit when the actuator
+paces, C-037; unknown until the session has written it); DC solar
+supplies part of it, so
+
+```
+request_w = min(fdPwr, export_limit_w + loads_w) − pv_w
+```
+
+Any missing input makes `request_w` unknown (bound only). Solar during a
+charge can push the battery above the grid request; that tick counts as
+met, so a BMS limit hidden behind solar is not learned — the
+conservative direction.
+
+Profiles are stored with `version: 2`. A profile without it was learned
+by the old rule and is discarded on load, like an implausible one
+(D-013). Cite: D-011.
 
 ### 5.3 EMA smoothing per SoC bin (D-011)
 
@@ -779,6 +817,7 @@ to outliers than per-tick pacing is. Cite: `taper.py::_estimate_hours`.
 | Multiplicative SoC × temperature taper (D-014) over a 2-D SoC × temp grid | P-003, fast convergence | Slight loss of fidelity at corners (e.g. high SoC + low temp where the two effects might interact non-linearly) | A 2-D grid has O(100 × 40) ≈ 4 000 bins and would take *years* of observations to populate. The multiplicative model is wrong-in-theory but right-in-practice for BMS curves observed in the field. |
 | Auto-reset corrupt profiles (D-013) | P-003 | Loses learning history when the heuristic mis-fires | A mis-fire costs a few sessions to re-converge; a kept-corrupted profile breaks every session indefinitely. Asymmetric cost. |
 | Use `inverter_max_power_w` as taper denominator, not `paced_power_w` (META 2026-04-24) | P-003, P-007 | Slightly more arithmetic per recording | Using `paced_power_w` makes taper invisible during paced operation — the entire purpose of the model — so this is non-negotiable. |
+| Only a shortfall against the request measures taper (§5.2a) | P-003 | BMS limits hidden behind solar or an unmet export limit are not learned; existing profiles are relearned once | Recording every paced tick as taper (1.0.11–1.0.23) learned the pacing, not the BMS. A missed observation costs nothing; a false one skews every estimate at that SoC. |
 | Commit `deferred_start` to session state (D-055) | P-005 | One extra scalar of state | Without commit, the sensor recomputes from jittery live inputs and visibly thrashes; with commit, the sensor is a stable read of the listener's last decision. |
 | Set fdSoc to 100 during forced charge | P-003 | None at this layer | The schedule layer enforces the API constraint `fdSoc ≥ 11` (C-008); during charge, 100 means "charge as far as the schedule end allows". Termination is by SoC ≥ target_soc check (G1), not by fdSoc. |
 
@@ -1046,7 +1085,7 @@ minor edits.
 | G7 cold-temp curtailment (legacy) | (removed; see D-037 and META) | — | superseded by D-014 multiplicative temp factor |
 | §5 taper recording | `smart_battery/taper.py` | 72–106 | `record_charge`, `_record` |
 | §5.4 save cadence | `smart_battery/listeners.py` | 757, 1843 | `save_every=3` (charge), `save_every=5` (discharge) — inline literals |
-| §5.5 stability gate | `smart_battery/listeners.py` | 434–503 | `_record_taper_observation`, constants `TEMP_STABILITY_SECONDS` (430), `TEMP_DEFICIT_THRESHOLD` (431) |
+| §5.2a, §5.5 shortfall rule and stability gate | `smart_battery/listeners.py` | 578–691 | `_discharge_taper_request_w`, `_record_taper_observation`, constants `TEMP_STABILITY_SECONDS` (578), `TEMP_DEFICIT_THRESHOLD` (579) |
 | §5.5 temp recording | `smart_battery/taper.py` | 110–168 | `record_charge_temp`, `_record_temp` |
 | §5.6 plausibility | `smart_battery/taper.py` | 339–364 | `is_plausible` |
 | §5.7 interpolation | `smart_battery/taper.py` | 192–217 | `_ratio` |

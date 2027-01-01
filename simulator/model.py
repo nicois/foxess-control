@@ -25,6 +25,8 @@ class ScheduleGroup:
     minSocOnGrid: int = 10
     fdSoc: int = 100
     fdPwr: int = 10500
+    # Served by the foxess-local gateway only; the v0 cloud schedule has none.
+    maxSoc: int = 100
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -227,6 +229,15 @@ class InverterModel:
     # WS config overrides
     ws_unit: str = "W"  # "W" or "kW"
     ws_time_diff: int = 5  # normal
+    # Seconds between WS pushes (5 on the real cloud; tests shrink it).
+    ws_push_interval_s: float = 5.0
+    # Real cloud behaviour (live 2026-10-29, 2026-11-09): the data stream
+    # ends ~300 s after each connect - the socket stays open but frames stop.
+    # >0 makes every client go silent this many seconds after IT connected;
+    # 0 = off.  After the cut a "getdata" does not restart the push; it only
+    # returns one CACHED frame whose timeDiff is ``ws_cached_time_diff``.
+    ws_stream_cutoff_s: float = 0.0
+    ws_cached_time_diff: int = 61
 
     # Autonomous rate limiting (per-endpoint, seconds between requests)
     # Default 0 = disabled, so existing tests are unaffected.
@@ -271,6 +282,13 @@ class InverterModel:
     # ``schedule_v1_accepted=False`` serves no v1 endpoint at all (HTTP 404).
     schedule_v0_accepted: bool = True
     schedule_v1_accepted: bool = True
+    # Which web portal logins know the account.  FoxESS has two: v1
+    # (``/basic/v0/user/login``) and v2 (``/foxess/biz/auth/login``).  A login
+    # that does not know the account returns errno 41030.
+    web_login_v1_accepted: bool = True
+    web_login_v2_accepted: bool = True
+    # The version ("v1"/"v2") of every web login attempt, in order.
+    web_login_attempts: list[str] = field(default_factory=list)
     # The version ("v0"/"v1") of every *accepted* schedule write, in order.
     schedule_write_versions: list[str] = field(default_factory=list)
     # The version of every write *refused* for its version (v0 on a device
@@ -374,6 +392,36 @@ class InverterModel:
     local_gateway_energy: bool = True
     # Seconds between SSE snapshot events after the immediate first one.
     local_sse_interval_s: float = 5.0
+    # What ``GET /config`` reports. v0.12.0-rc.3 is the oldest contract the
+    # write routes model: conditional writes and a declared maximum power.
+    local_gateway_version: str = "v0.12.0-rc.3"
+    # ``identity.schedule_power``: the most a schedule group may ask for.
+    # None models an inverter the gateway has no confirmed value for.
+    local_gateway_max_power_w: int | None = 10500
+    # The role of the token presented: writes need "standard".
+    local_gateway_role: str = "standard"
+    # The write gate's answer (a problem code: write_unsupported,
+    # write_unverified, checks_failing, device_not_identified,
+    # command_in_flight), or None to accept writes.
+    local_gateway_refusal: str | None = None
+    # How a schedule write fails at the inverter: "refused" (nothing landed),
+    # "partial" (the first changed group did), "timeout" (it landed, but the
+    # read-back did not arrive).
+    local_gateway_write_fault: str | None = None
+    # False: the gateway has not read the whole table since it started, so
+    # GET /state carries no ``revision``.
+    local_gateway_schedule_read: bool = True
+    # The write budget's token bucket, per setting, in simulated time.
+    local_gateway_budget_limit: int = 10
+    local_gateway_budget_recharge_s: float = 360.0
+    local_gateway_spent: dict[str, list[datetime.datetime]] = field(
+        default_factory=dict
+    )
+    local_gateway_writes: int = 0
+    # Slot (1..8) of each enabled group of a table written through the
+    # gateway, and the fields that stay with a slot, keyed by its number.
+    local_gateway_slots: list[int] = field(default_factory=list)
+    local_gateway_slot_fields: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def fd_pwr_limit_w(self) -> int:
         """Maximum ``fdPwr`` this device accepts in a schedule group."""
@@ -889,6 +937,7 @@ class InverterModel:
             )
         ]
         self.schedule_enabled = bool(self.schedule_groups)
+        self.local_gateway_slots = []
         self.tick(0)
 
     def _fuzz(self, value: float) -> float:
@@ -1047,6 +1096,7 @@ class InverterModel:
             "device_list_omits_station": self.device_list_omits_station,
             "device_detail_omits_station": self.device_detail_omits_station,
             "fd_pwr_max_w": self.fd_pwr_limit_w(),
+            "web_login_attempts": list(self.web_login_attempts),
             "schedule_write_versions": list(self.schedule_write_versions),
             "schedule_rejected_versions": list(self.schedule_rejected_versions),
             "soc": round(self.soc, 2),
@@ -1081,6 +1131,9 @@ class InverterModel:
             "api_key": self.api_key,
             "ws_unit": self.ws_unit,
             "ws_time_diff": self.ws_time_diff,
+            "ws_push_interval_s": self.ws_push_interval_s,
+            "ws_stream_cutoff_s": self.ws_stream_cutoff_s,
+            "ws_cached_time_diff": self.ws_cached_time_diff,
             "feedin_total_kwh": round(self.feedin_total_kwh, 3),
             "grid_consumption_total_kwh": round(self.grid_consumption_total_kwh, 3),
             "generation_total_kwh": round(self.generation_total_kwh, 3),

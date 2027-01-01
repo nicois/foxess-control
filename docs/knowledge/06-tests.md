@@ -129,6 +129,23 @@ charge/discharge scenarios through containerised HA + simulator
 | `test_diagnostics_environment_reports_host_and_ws_mode` | `environment` section reports resolved host, ws_mode, WS state, compound-id status | C-026 |
 | `test_diagnostics_redacts_secrets_everywhere` | No token/serial/compound-id/api_key leaks anywhere in the download (mutation-verified load-bearing) | C-026 |
 
+## Control through the local gateway (D-075, D-076)
+
+**Constraints**: C-018, C-024, C-025, C-026, C-027, C-042
+**Source**: `tests/test_local_backend.py`, `tests/test_local_schedule_mapping.py`,
+`tests/test_local_gateway_writes.py`, `tests/test_write_budget_pacing.py`,
+`tests/e2e/test_e2e_local.py`
+
+| Test | Verifies | Constraint |
+|---|---|---|
+| `TestOwnersGroups` (7) | Owner groups go back exactly as read; a concurrent change is merged; conflicts; C-018 on the way in but not on removal; the scheduler switch is put back | C-018, C-025, D-075 |
+| `TestFailedWrites` (10) | Unconfirmed and half-landed writes, cleanup and its repair, no write without a `revision`, one repair per kind of refusal | C-024, C-026 |
+| `TestPowerLimit` (8) | Declared maximum clamps; a refused estimate is explained | C-042 |
+| `TestSessionAdapter` (5) | Which ticks write: horizon tolerance and renewal, power changes, a deleted group; budget and refusal reach the listeners | C-027, D-076 |
+| `TestActions` (9) | Services end to end, later windows, a refusal before a deferred session is recorded | C-020 |
+| `test_write_budget_pacing.py` (11) | Reserves for pacing, C-001, suspension and start; spent budget and refusal against the breaker; feed-in counter reset | C-001, C-024, C-040, D-076 |
+| `test_e2e_local.py::TestLocalControl` (3) | Charge beside an owner's group, discharge across a reload to min SoC, a refusal's repair | C-025, C-026, C-029 |
+
 ## Config flow: entity mode at setup (D-060)
 
 **Constraints**: P-005 (transparency); D-060
@@ -190,8 +207,13 @@ charge/discharge scenarios through containerised HA + simulator
 | `TestGridDirectionTracker::*` | Variable 4-8 kW unmeasured load, ~3x ratio, hold, learned gridStatus, GH #3 | C-006 |
 | `TestGridDirectionFlagOptional::*` | `gridToHidden` missing, `"--"`, empty, unparseable or 0: the balance decides, `gridStatus` is ignored | C-006 |
 | `TestStaleness::test_stale_messages_skipped` | timeDiff > 30 filtered | C-005 |
+| `TestOverlapReconnect::*` (24 tests) | Proactive handover (fake sockets): fires at the interval and not before, seamless swap (no `on_disconnect`, no WARNING, no lost frame, logged at DEBUG only), retry delay doubles up to a cap and resets after a successful handover, old socket quiet/stale/closed during handover is not an error, silent, cached-stale, implausible-until-corroborated or unreachable new socket does not swap (old kept, retried / normal stale path), `async_disconnect`/`request_stop`/`_stop_event` leave no tasks or sockets, tracker, anchor and pending survive the swap, 120 s dropped-frames rule still fires and waits for a handover in progress | C-005, C-020 |
+| `TestStreamCutAtFixedAge::*` (2 tests) | Stream cut at a fixed age: no data gap with overlap reconnect; baseline without it shows the old 30 s gap | C-005, C-020 |
+| `test_overlap_reconnect_against_the_simulator` | Real sockets against the simulator's `ws_stream_cutoff_s` mode, newest-client-wins | C-005, C-020 |
+| `test_getdata_after_the_cut_only_returns_a_cached_frame` | Simulator past the cut answers getdata with one cached stale frame (discarded); stale-timeout reconnect restores live data | C-005 |
 | `TestIsPlausible::*` (11 tests) | >10x divergence filter | C-004 |
 | `TestWsPlausibilityFilter::*` (3 tests) | Plausibility in WS listen loop | C-004 |
+| `TestPlausibilityLockup::*` (10 tests) | Settled level after a spike, EV start/stop, lone glitch still dropped, reconnect after 120 s of only dropped frames | C-004, C-005 |
 
 ## Coordinator & Data Injection
 
@@ -230,9 +252,11 @@ charge/discharge scenarios through containerised HA + simulator
 
 | Test | Verifies | Constraint |
 |---|---|---|
-| `TestTaperObservation::test_records_ratio_using_max_power_denominator` | max_power_w denominator (not paced) | C-014 |
-| `TestTaperObservation::test_full_power_charge_records_correct_ratio` | Correct ratio at full power | C-014 |
-| `TestTaperObservation::test_temp_recording_uses_max_power_denominator` | Temperature factor uses max_power_w | C-014 |
+| `TestMetRequestIsNotTaper` (5) | A met paced request creates no bin and no temperature streak; it only raises a lower bin to `actual / max` | C-014 |
+| `TestShortfallIsTaper` (4) | A shortfall records `actual / max_power_w`; a met full-power request records "no taper"; a sustained shortfall records temperature | C-014 |
+| `TestDischargeRequestExcludesOtherLimits` (5) | Solar, a configured export limit and the export actuator are not taper; an actuator the session has not written yet, and missing inputs, only raise bounds | C-014 |
+| `TestQualityGates` (2) | D-012 gates unchanged | C-014 |
+| `test_taper.py::TestSerialization::test_profile_learned_by_the_old_rule_is_discarded` | Version-1 profiles are discarded on load | C-014 |
 
 ## Schedule Merging (FoxESS API)
 
@@ -678,7 +702,7 @@ missing locale key leaves the user looking at the raw key name.
 isolation per checkout and run), C-020 (observability)
 **Source**: `tests/test_e2e_page_fixture.py` (15 tests),
 `tests/test_e2e_lovelace_panel_load_error.py` (11),
-`tests/test_e2e_container_isolation.py` (29),
+`tests/test_e2e_container_isolation.py` (32),
 `tests/test_soak_results_db.py::TestSaveRunViolationPersistence` (2)
 
 Unit tests that guard the *test infrastructure itself* — helpers
@@ -878,3 +902,4 @@ files verify operational correctness, display logic, and setup plumbing.
 | `test_init.py::TestGetNetConsumption` (6 tests) | Consumption calculation |
 | `test_init.py::TestGetFeedinEnergyKwh` (6 tests) | Feed-in energy reading |
 | `test_smart_battery_algorithms.py::TestDischargePowerPeakSafetyFloor` (5 tests) | Peak safety floor |
+| `test_work_mode_scheduler_off.py` (12 tests) | Work mode while Mode Scheduler is off (issue #20, D-077) |

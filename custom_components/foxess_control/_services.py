@@ -46,15 +46,17 @@ from ._helpers import (
     _save_session,
 )
 from .const import DOMAIN
-from .foxess import Inverter, WorkMode
+from .foxess import WorkMode
 from .foxess_adapter import (
     _build_override_group,
     _check_schedule_safe,
     _is_placeholder,
-    _merge_with_existing,
     _record_commanded_mode,
     _sanitize_group,
+    async_check_group,
+    async_write_group,
 )
+from .local_backend import LocalScheduleBackend, service_error
 from .smart_battery.algorithms import (
     DISCHARGE_SAFETY_FACTOR as _DISCHARGE_SAFETY_FACTOR,
 )
@@ -100,6 +102,7 @@ if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant, ServiceCall
 
     from .foxess.inverter import ScheduleGroup
+    from .local_backend import ControlBackend
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -113,6 +116,8 @@ def _api_error_handler(
     import requests
 
     from .foxess.client import FoxESSApiError
+    from .foxess.local_client import LocalGatewayError
+    from .foxess.local_schedule import ScheduleMappingError
 
     @functools.wraps(func)
     async def wrapper(call: ServiceCall) -> None:
@@ -127,6 +132,8 @@ def _api_error_handler(
                 translation_key="api_error",
                 translation_placeholders={"error": str(err)},
             ) from err
+        except (LocalGatewayError, ScheduleMappingError) as err:
+            raise service_error(err) from err
         except requests.RequestException as err:
             raise HomeAssistantError(
                 "Could not reach FoxESS Cloud API",
@@ -171,15 +178,16 @@ def _register_services(hass: HomeAssistant) -> None:
         if _cfg(hass).entity_mode:
             _LOGGER.info("Clearing overrides via entity backend, setting SelfUse")
             await _apply_mode_via_entities(hass, WorkMode.SELF_USE)
+        elif isinstance(inverter := _get_inverter(hass), LocalScheduleBackend):
+            _LOGGER.info("Clearing %s overrides", mode_filter or "all")
+            await inverter.async_clear(mode_filter)
         elif mode_filter is None:
-            inverter = _get_inverter(hass)
             min_soc_on_grid = _cfg(hass).min_soc_on_grid
             schedule = await hass.async_add_executor_job(inverter.get_schedule)
             _check_schedule_safe(schedule.get("groups", []), hass)
             _LOGGER.info("Clearing all overrides, setting SelfUse")
             await hass.async_add_executor_job(inverter.self_use, min_soc_on_grid)
         else:
-            inverter = _get_inverter(hass)
             min_soc_on_grid = _cfg(hass).min_soc_on_grid
             _LOGGER.info("Clearing %s overrides", mode_filter)
             schedule = await hass.async_add_executor_job(inverter.get_schedule)
@@ -190,9 +198,7 @@ def _register_services(hass: HomeAssistant) -> None:
                     continue
                 if g.get("workMode") == mode_filter:
                     continue
-                group = _sanitize_group(g)
-                group["enable"] = inverter.ledger.enable_for(g)
-                kept.append(group)
+                kept.append(_sanitize_group(g))
             if kept:
                 await hass.async_add_executor_job(inverter.set_schedule, kept)
             else:
@@ -327,15 +333,8 @@ def _register_services(hass: HomeAssistant) -> None:
                 fd_soc=api_min_soc,
                 api_min_soc=api_min_soc,
             )
-            groups = await hass.async_add_executor_job(
-                _merge_with_existing,
-                inverter,
-                group,
-                WorkMode.BACKUP,
-                force,
-            )
-            await hass.async_add_executor_job(inverter.set_schedule, groups, group)
-            _record_commanded_mode(hass, WorkMode.BACKUP)
+            await async_write_group(hass, inverter, group, force)
+            _record_commanded_mode(hass, WorkMode.BACKUP, start=start, until=end)
 
     async def handle_feedin(call: ServiceCall) -> None:
         duration: datetime.timedelta = call.data["duration"]
@@ -370,15 +369,8 @@ def _register_services(hass: HomeAssistant) -> None:
                 fd_pwr=power,
                 api_min_soc=api_min_soc,
             )
-            groups = await hass.async_add_executor_job(
-                _merge_with_existing,
-                inverter,
-                group,
-                WorkMode.FEEDIN,
-                force,
-            )
-            await hass.async_add_executor_job(inverter.set_schedule, groups, group)
-            _record_commanded_mode(hass, WorkMode.FEEDIN)
+            await async_write_group(hass, inverter, group, force)
+            _record_commanded_mode(hass, WorkMode.FEEDIN, start=start, until=end)
 
     async def _do_smart_discharge(
         *,
@@ -399,13 +391,11 @@ def _register_services(hass: HomeAssistant) -> None:
             )
 
         api_min_soc = _cfg(hass).api_min_soc
-        # Resolve the inverter before touching any session state: this is
-        # where a backend that cannot control the inverter refuses. Fetched
-        # only in the start-now branch, a *deferred* start skipped it and
-        # recorded a session with no inverter behind it.
-        inverter: Inverter | None = (
-            None if _cfg(hass).entity_mode else _get_inverter(hass)
-        )
+        # Before any session state changes: a *deferred* start writes nothing
+        # yet, and must not record a session its backend will never control.
+        inverter = None if _cfg(hass).entity_mode else _get_inverter(hass)
+        if isinstance(inverter, LocalScheduleBackend):
+            await inverter.async_check_control()
 
         ws_stop = _cancel_smart_discharge(hass)
         if ws_stop is not None:
@@ -496,15 +486,12 @@ def _register_services(hass: HomeAssistant) -> None:
                     fd_pwr=initial_power,
                     api_min_soc=api_min_soc,
                 )
-                groups = await hass.async_add_executor_job(
-                    _merge_with_existing,
-                    inverter,
-                    group,
-                    WorkMode.FORCE_DISCHARGE,
-                    replace_conflicts,
+                groups = await async_write_group(
+                    hass, inverter, group, replace_conflicts
                 )
-                await hass.async_add_executor_job(inverter.set_schedule, groups, group)
-                _record_commanded_mode(hass, WorkMode.FORCE_DISCHARGE)
+                _record_commanded_mode(
+                    hass, WorkMode.FORCE_DISCHARGE, start=start, until=end
+                )
 
         conditions = [
             f"window ends at {end.strftime('%H:%M')}",
@@ -659,7 +646,7 @@ def _register_services(hass: HomeAssistant) -> None:
         )
 
         entity_mode = _cfg(hass).entity_mode
-        inverter: Inverter | None = None
+        inverter: ControlBackend | None = None
 
         if not entity_mode:
             inverter = _get_inverter(hass)
@@ -673,13 +660,7 @@ def _register_services(hass: HomeAssistant) -> None:
                 fd_pwr=effective_max_power,
                 api_min_soc=api_min_soc,
             )
-            await hass.async_add_executor_job(
-                _merge_with_existing,
-                inverter,
-                validation_group,
-                WorkMode.FORCE_CHARGE,
-                replace_conflicts,
-            )
+            await async_check_group(hass, inverter, validation_group, replace_conflicts)
 
         ws_stop = _cancel_smart_charge(hass)
         if ws_stop is not None:
@@ -774,19 +755,12 @@ def _register_services(hass: HomeAssistant) -> None:
                     fd_pwr=initial_power,
                     api_min_soc=api_min_soc,
                 )
-                initial_groups = await hass.async_add_executor_job(
-                    _merge_with_existing,
-                    inverter,
-                    group,
-                    WorkMode.FORCE_CHARGE,
-                    replace_conflicts,
+                initial_groups = await async_write_group(
+                    hass, inverter, group, replace_conflicts
                 )
-                await hass.async_add_executor_job(
-                    inverter.set_schedule,
-                    initial_groups,
-                    group,
+                _record_commanded_mode(
+                    hass, WorkMode.FORCE_CHARGE, start=start, until=end
                 )
-                _record_commanded_mode(hass, WorkMode.FORCE_CHARGE)
 
         min_power_change = _cfg(hass).min_power_change
 

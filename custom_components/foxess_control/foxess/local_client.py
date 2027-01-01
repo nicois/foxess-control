@@ -12,7 +12,10 @@ knowledge of that API:
 * :class:`SSEParser` decodes the ``GET /events`` stream incrementally.
 * :class:`FoxESSLocalClient` performs the HTTP calls; errors arrive as
   RFC 7807 problem documents and become :class:`LocalGatewayError` with
-  the gateway's stable ``code``.
+  the gateway's stable ``code``, in the subclass that says what a writer
+  can do about it.
+* :func:`supports_control` tells whether a gateway version has the
+  conditional schedule write control relies on.
 
 Brand-specific by construction (C-021): nothing here belongs in
 ``smart_battery/``.
@@ -23,6 +26,7 @@ from __future__ import annotations
 import datetime
 import json
 import logging
+import re
 from typing import TYPE_CHECKING, Any
 
 import aiohttp
@@ -45,6 +49,14 @@ _WORK_MODE_MAP: dict[str, str] = {
     "force-charge": "ForceCharge",
     "force-discharge": "ForceDischarge",
 }
+
+# The immediate-mode register's modes (``PUT /work-mode``); every other mode
+# is a schedule group.
+_DIRECT_MODES: dict[str, str] = {"SelfUse": "self-use", "Feedin": "feed-in"}
+
+# The gateway answers a write once the inverter has confirmed it, for up to
+# 30 s; giving up earlier would leave the outcome unknown.
+_WRITE_TIMEOUT = aiohttp.ClientTimeout(total=45)
 
 # State.energy field -> cloud cumulative counter name (kWh). See
 # docs/api/foxess-local-gateway-requirements.md §1.
@@ -92,6 +104,61 @@ class LocalGatewayError(Exception):
         self.problem: dict[str, Any] = problem or {}
 
 
+class GatewayTransientError(LocalGatewayError):
+    """The gateway or inverter cannot take the request now; try later."""
+
+
+class GatewayRefusedError(LocalGatewayError):
+    """This write will not be accepted until the user changes something."""
+
+
+class ScheduleChangedError(LocalGatewayError):
+    """The table is not the one the write's ``revision`` names; nothing was
+    written and no budget was spent."""
+
+
+class GatewayBudgetError(LocalGatewayError):
+    """The setting's write budget is spent; nothing was written."""
+
+    @property
+    def next_free_at(self) -> datetime.datetime | None:
+        """When the next write to the setting is allowed."""
+        value = _to_utc_iso(self.problem.get("next_free_at"))
+        return None if value is None else datetime.datetime.fromisoformat(value)
+
+
+class GatewayCommandError(LocalGatewayError):
+    """The write was sent and not confirmed."""
+
+    @property
+    def applied(self) -> str:
+        """``no``, ``partial`` or ``unknown``: what the inverter may hold."""
+        return str(self.problem.get("applied") or "unknown")
+
+    @property
+    def inverter_exception(self) -> int | None:
+        """The inverter's Modbus exception code, when it refused the write."""
+        value = self.problem.get("inverter_exception")
+        return value if isinstance(value, int) else None
+
+
+_ERROR_CLASSES: dict[str, type[LocalGatewayError]] = {
+    "unreachable": GatewayTransientError,
+    "inverter_offline": GatewayTransientError,
+    "device_not_identified": GatewayTransientError,
+    "schedule_unknown": GatewayTransientError,
+    "command_in_flight": GatewayTransientError,
+    "write_unsupported": GatewayRefusedError,
+    "write_unverified": GatewayRefusedError,
+    "checks_failing": GatewayRefusedError,
+    "insufficient_role": GatewayRefusedError,
+    "unauthorized": GatewayRefusedError,
+    "schedule_changed": ScheduleChangedError,
+    "write_budget": GatewayBudgetError,
+    "command_failed": GatewayCommandError,
+}
+
+
 def problem_to_error(status: int, body: Any) -> LocalGatewayError:
     """Build a :class:`LocalGatewayError` from an HTTP status and body."""
     if not isinstance(body, dict):
@@ -100,12 +167,32 @@ def problem_to_error(status: int, body: Any) -> LocalGatewayError:
     title = body.get("title") or f"HTTP {status}"
     detail = body.get("detail")
     message = f"{title} ({code}): {detail}" if detail else f"{title} ({code})"
-    return LocalGatewayError(
-        message,
-        status=status,
-        code=code if isinstance(code, str) else None,
-        problem=body,
-    )
+    if not isinstance(code, str):
+        return LocalGatewayError(message, status=status, problem=body)
+    error = _ERROR_CLASSES.get(code, LocalGatewayError)
+    return error(message, status=status, code=code, problem=body)
+
+
+# v0.12.0-rc.3 is the first release with both contracts control relies on: the
+# schedule's ``revision`` (rc.2) and the inverter's maximum schedule power.
+# A final release sorts after its candidates.
+_FINAL = 1_000_000
+_MIN_CONTROL_VERSION = (0, 12, 0, 3)
+_VERSION_RE = re.compile(r"v?(\d+)\.(\d+)\.(\d+)(?:-rc\.(\d+))?")
+
+
+def supports_control(version: Any) -> bool:
+    """Whether this gateway version can be written to safely.
+
+    An unrecognised version (a source build) counts as too old: without the
+    conditional write, a schedule write could undo somebody else's change.
+    """
+    match = _VERSION_RE.match(version) if isinstance(version, str) else None
+    if match is None:
+        return False
+    major, minor, patch, candidate = match.groups()
+    found = (int(major), int(minor), int(patch), int(candidate or _FINAL))
+    return found >= _MIN_CONTROL_VERSION
 
 
 def _to_utc_iso(value: Any) -> str | None:
@@ -284,9 +371,10 @@ class FoxESSLocalClient:
 
     async def _request(self, method: str, path: str, **kwargs: Any) -> Any:
         url = f"{self._base}{path}"
+        kwargs.setdefault("timeout", self._timeout)
         try:
             async with self._session.request(
-                method, url, headers=self._headers, timeout=self._timeout, **kwargs
+                method, url, headers=self._headers, **kwargs
             ) as resp:
                 try:
                     body = await resp.json(content_type=None)
@@ -296,7 +384,7 @@ class FoxESSLocalClient:
                     raise problem_to_error(resp.status, body)
                 return body
         except (aiohttp.ClientError, TimeoutError) as err:
-            raise LocalGatewayError(
+            raise GatewayTransientError(
                 f"Cannot reach the gateway at {self._base}: {err}",
                 code="unreachable",
             ) from err
@@ -314,6 +402,35 @@ class FoxESSLocalClient:
     async def get_compatibility(self) -> dict[str, Any]:
         body = await self._request("GET", "/compatibility")
         return body if isinstance(body, dict) else {}
+
+    async def put_schedule(
+        self, groups: list[dict[str, Any]], *, enabled: bool, revision: str
+    ) -> dict[str, Any]:
+        """Replace the 8-group table if it is still the one *revision* names.
+
+        Returns the table the inverter confirmed, with its new ``revision``.
+        The revision is required: without one the gateway would replace
+        whatever the inverter holds by then, or queue the write for later.
+        Repeating a write that already landed succeeds.
+        """
+        body = await self._request(
+            "PUT",
+            "/schedule",
+            json={"enabled": enabled, "groups": groups, "revision": revision},
+            timeout=_WRITE_TIMEOUT,
+        )
+        if not isinstance(body, dict):
+            raise LocalGatewayError("Gateway /schedule did not return an object")
+        return body
+
+    async def put_work_mode(self, mode: str) -> None:
+        """Set the base work mode (``SelfUse`` or ``Feedin``) directly."""
+        await self._request(
+            "PUT",
+            "/work-mode",
+            json={"work_mode": _DIRECT_MODES.get(mode, mode)},
+            timeout=_WRITE_TIMEOUT,
+        )
 
     async def iter_events(
         self, last_event_id: int | None = None
@@ -345,6 +462,6 @@ class FoxESSLocalClient:
                     for event in parser.feed(chunk.decode("utf-8", "replace")):
                         yield event
         except (aiohttp.ClientError, TimeoutError) as err:
-            raise LocalGatewayError(
+            raise GatewayTransientError(
                 f"Gateway event stream failed: {err}", code="unreachable"
             ) from err

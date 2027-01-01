@@ -360,12 +360,16 @@
         "description": "Provide your FoxESS Cloud web login for ~5-second real-time data during forced discharge. This reduces the risk of accidental grid import from load spikes. Leave blank to use standard 5-minute polling. You may enter your password or its MD5 hash.",
         "data": {
           "web_username": "Web Username",
-          "web_password": "Web Password (or MD5 hash)"
+          "web_password": "Web Password (or MD5 hash)",
+          "web_login_version": "Webaanmelding"
+        },
+        "data_description": {
+          "web_login_version": "Automatisch (aanbevolen) probeert eerst de oorspronkelijke aanmelding en daarna de v2-aanmelding als FoxESS de gebruikersnaam daar niet kent. Kies v1 of v2 om altijd dezelfde te gebruiken."
         }
       },
       "local": {
         "title": "FoxESS Control — lokale gateway",
-        "description": "Maak verbinding met een foxess-local-gateway in je netwerk. Laat het token leeg als de gateway openbare alleen-lezen-toegang toestaat. Een token met de rol standard wordt aanbevolen, zodat slim laden en ontladen het kunnen gebruiken zodra lokale aansturing beschikbaar is.",
+        "description": "Maak verbinding met een foxess-local-gateway in je netwerk. Maak een token aan in de webinterface van de gateway (More → Settings → Access tokens). Geef het de rol standard: slim laden, slim ontladen en de andere acties hebben die nodig. Met een read-only-token krijg je alleen sensoren.",
         "data": {
           "local_url": "Gateway-URL",
           "local_token": "Toegangstoken"
@@ -382,7 +386,7 @@
       },
       "reconfigure_local": {
         "title": "Lokale gateway (foxess-local)",
-        "description": "Verbind deze omvormer via een foxess-local-gateway in je netwerk. Je entiteiten, geschiedenis, dashboards en instellingen blijven behouden, en ook je cloudgegevens om terug te schakelen. Slim laden en ontladen is met de lokale backend nog niet beschikbaar.",
+        "description": "Verbind deze omvormer via een foxess-local-gateway in je netwerk. Je entiteiten, geschiedenis, dashboards en instellingen blijven behouden, en ook je cloudgegevens om terug te schakelen. Aansturing vereist een token met de rol standard en foxess-local v0.12.0-rc.3 of nieuwer.",
         "data": {
           "local_url": "Gateway-URL",
           "local_token": "Toegangstoken"
@@ -409,6 +413,7 @@
       "ws_connect_failed": "Could not establish a WebSocket connection. Login succeeded but the real-time stream is unavailable.",
       "local_cannot_connect": "Kan de foxess-local-gateway niet bereiken. Controleer de URL en of de gateway draait.",
       "local_invalid_auth": "De gateway heeft het token geweigerd. Controleer het, en of de rol minstens read-only is.",
+      "local_token_required": "Voer een toegangstoken in. Maak het aan in de webinterface van de gateway (More → Settings → Access tokens).",
       "inverter_not_identified": "De gateway heeft de omvormer nog niet herkend. Wacht tot de gateway de omvormer online toont en probeer het opnieuw."
     }
   },
@@ -468,8 +473,17 @@
     "schedule_conflict": {
       "message": "Nieuw {new_mode}-tijdvenster botst met een bestaande {existing_mode}-overschrijving ({time_range})."
     },
-    "local_control_unavailable": {
-      "message": "Aansturing is nog niet beschikbaar via de lokale gateway; deze backend levert voorlopig alleen sensoren. Gebruik de FoxESS Cloud- of foxess_modbus-backend voor slim laden, ontladen en geforceerde modi."
+    "local_no_place": {
+      "message": "Het schema van de omvormer heeft geen plaats voor dit tijdvenster: {error}."
+    },
+    "local_control_refused": {
+      "message": "foxess-local weigerde de omvormer aan te sturen: {error}"
+    },
+    "local_write_budget": {
+      "message": "De schrijflimiet van foxess-local is bereikt. De volgende wijziging kan om {time}."
+    },
+    "local_gateway_error": {
+      "message": "foxess-local kon de wijziging niet uitvoeren: {error}"
     }
   },
   "issues": {
@@ -500,6 +514,38 @@
     "unowned_schedule_groups": {
       "title": "Planningsgroepen die niet door deze integratie zijn gemaakt",
       "description": "De planning van de omvormer bevat deze groepen, waarvan deze versie van FoxESS Control niet heeft vastgelegd dat ze die heeft gemaakt:\n\n{groups}\n\nAls u ze in de FoxESS-app hebt gemaakt, blijven ze ongewijzigd en kunt u deze melding negeren.\n\nZo niet, dan zijn ze mogelijk achtergebleven van een eerdere versie. Ze herhalen zich elke dag totdat ze worden verwijderd: verwijder ze in de FoxESS-app of gebruik de actie `clear_overrides`."
+    },
+    "local_gateway_too_old": {
+      "title": "foxess-local is te oud om de omvormer aan te sturen",
+      "description": "{reason}\n\nDe sensoren blijven werken. Werk foxess-local bij en probeer het opnieuw."
+    },
+    "local_write_unsupported": {
+      "title": "foxess-local kan deze omvormer niet aansturen",
+      "description": "foxess-local weet niet hoe het deze instelling op je **{model}** moet schrijven:\n\n`{reason}`\n\nDe sensoren blijven werken. Gebruik voor aansturing de FoxESS Cloud- of foxess_modbus-backend."
+    },
+    "local_write_unverified": {
+      "title": "foxess-local is niet getest voor het aansturen van deze omvormer",
+      "description": "foxess-local heeft het schrijven van het schema op je **{model}** met deze firmware niet bevestigd:\n\n`{reason}`\n\nEen installateur kan niet-geteste schrijfacties in foxess-local toestaan. De sensoren blijven hoe dan ook werken."
+    },
+    "local_checks_failing": {
+      "title": "De eigen controles van foxess-local verhinderen het schrijven",
+      "description": "Volgens zijn controles leest foxess-local deze omvormer mogelijk verkeerd en daarom weigert het elke schrijfactie:\n\n`{reason}`\n\nBekijk de compatibiliteitspagina in de webinterface van foxess-local."
+    },
+    "local_token_role": {
+      "title": "Het toegangstoken mag de omvormer niet aansturen",
+      "description": "foxess-local weigerde een wijziging vanwege het toegangstoken:\n\n`{reason}`\n\nMaak in de webinterface van foxess-local een token met de rol **standard** aan (More → Settings → Access tokens) en voer het hier in via **⋮ → Opnieuw configureren → Lokale gateway**."
+    },
+    "local_power_refused": {
+      "title": "De omvormer weigerde een schemawijziging",
+      "description": "Je **{model}** weigerde een schemawijziging. foxess-local kent het hoogste vermogen dat dit model accepteert niet, dus is op basis van de naam **{power} W** aangenomen. Dat kan te hoog zijn.\n\nStel als dit vaker gebeurt een lager **omvormervermogen** in bij de opties van de integratie."
+    },
+    "local_group_left": {
+      "title": "Een schemagroep kon niet worden verwijderd",
+      "description": "FoxESS Control heeft deze groepen gemaakt voor een sessie die voorbij is, maar foxess-local weigert ze te verwijderen:\n\n{groups}\n\nZe herhalen zich elke dag tot ze zijn verwijderd. Het wordt elke minuut opnieuw geprobeerd; je kunt ze ook verwijderen in de FoxESS-app of in foxess-local."
+    },
+    "local_token_missing": {
+      "title": "De lokale gateway heeft een toegangstoken nodig",
+      "description": "**{entry}** maakt zonder toegangstoken verbinding met foxess-local. Nieuwe foxess-local-installaties staan dat niet meer toe, en het serienummer van de omvormer is alleen met een token zichtbaar.\n\nLezen blijft werken zolang de gateway openbare toegang toestaat. Maak om dat zo te houden een token met de rol **standard** aan in de webinterface van de gateway (More → Settings → Access tokens) en voer het hier in via **⋮ → Opnieuw configureren → Lokale gateway**."
     }
   },
   "selector": {
@@ -508,6 +554,13 @@
         "auto": "Automatisch (v0, anders v1)",
         "v0": "v0",
         "v1": "v1"
+      }
+    },
+    "web_login_version": {
+      "options": {
+        "auto": "Automatisch (v1, anders v2)",
+        "v1": "v1",
+        "v2": "v2"
       }
     }
   }

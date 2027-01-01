@@ -109,14 +109,16 @@ class TestLocalStep:
         assert data[CONF_LOCAL_TOKEN] == "fl_tok"
 
     @pytest.mark.asyncio
-    async def test_public_gateway_needs_no_token(
+    async def test_a_token_is_required_even_by_a_public_gateway(
         self, foxess_sim: SimulatorHandle
     ) -> None:
         flow = _flow()
-        result = await _submit(flow, {CONF_LOCAL_URL: foxess_sim.url})
-        assert result["type"] == "create_entry"
-        data = flow.async_create_entry.call_args.kwargs["data"]  # type: ignore[attr-defined]
-        assert data[CONF_LOCAL_TOKEN] == ""
+        for blank in ("", "  "):
+            result = await _submit(
+                flow, {CONF_LOCAL_URL: foxess_sim.url, CONF_LOCAL_TOKEN: blank}
+            )
+            assert result["type"] == "form"
+            assert _form_errors(flow) == {CONF_LOCAL_TOKEN: "local_token_required"}
 
     @pytest.mark.asyncio
     async def test_unknown_capacity_leaves_options_empty(
@@ -124,7 +126,9 @@ class TestLocalStep:
     ) -> None:
         foxess_sim.set(battery_capacity_kwh=0)
         flow = _flow()
-        await _submit(flow, {CONF_LOCAL_URL: foxess_sim.url})
+        await _submit(
+            flow, {CONF_LOCAL_URL: foxess_sim.url, CONF_LOCAL_TOKEN: "fl_tok"}
+        )
         assert flow.async_create_entry.call_args.kwargs["options"] == {}  # type: ignore[attr-defined]
 
     @pytest.mark.asyncio
@@ -140,7 +144,9 @@ class TestLocalStep:
     @pytest.mark.asyncio
     async def test_unreachable_gateway(self) -> None:
         flow = _flow()
-        result = await _submit(flow, {CONF_LOCAL_URL: "http://127.0.0.1:9"})
+        result = await _submit(
+            flow, {CONF_LOCAL_URL: "http://127.0.0.1:9", CONF_LOCAL_TOKEN: "fl_tok"}
+        )
         assert result["type"] == "form"
         assert _form_errors(flow) == {"base": "local_cannot_connect"}
 
@@ -152,6 +158,8 @@ class TestLocalStep:
         refuse rather than create an entry with no stable identity."""
         foxess_sim.set(device_sn="")
         flow = _flow()
-        result = await _submit(flow, {CONF_LOCAL_URL: foxess_sim.url})
+        result = await _submit(
+            flow, {CONF_LOCAL_URL: foxess_sim.url, CONF_LOCAL_TOKEN: "fl_tok"}
+        )
         assert result["type"] == "form"
         assert _form_errors(flow) == {"base": "inverter_not_identified"}

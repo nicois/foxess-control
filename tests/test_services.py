@@ -400,10 +400,9 @@ class TestHandleClearOverrides:
         inv.set_schedule.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_clear_mode_preserves_auto_disabled_groups(self) -> None:
-        """Groups disabled by the API after their window are kept and re-enabled."""
+    async def test_clear_mode_keeps_switched_off_groups_off(self) -> None:
+        """Clearing one mode keeps the user's other groups, on or off."""
         inv = MagicMock(spec=Inverter)
-        inv.ledger.enable_for.return_value = 1
         inv.get_schedule.return_value = {
             "enable": 1,
             "groups": [
@@ -444,7 +443,7 @@ class TestHandleClearOverrides:
         groups = inv.set_schedule.call_args.args[0]
         assert len(groups) == 1
         assert groups[0]["workMode"] == "ForceCharge"
-        assert groups[0]["enable"] == 1
+        assert groups[0]["enable"] == 0
 
     @pytest.mark.asyncio
     async def test_clear_all_cancels_smart_charge_listeners(self) -> None:

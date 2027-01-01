@@ -29,6 +29,7 @@ if TYPE_CHECKING:
 
     from .foxess.inverter import Inverter
     from .foxess.local_client import FoxESSLocalClient
+    from .local_backend import LocalScheduleBackend
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -78,6 +79,23 @@ def _coerce_kw(value: Any) -> float:
 def get_coordinator_soc(hass: HomeAssistant) -> float | None:
     """Read SoC from the first available coordinator in hass.data."""
     return _get_coordinator_soc(hass, DOMAIN)
+
+
+def patch_data(
+    coordinator: DataUpdateCoordinator[dict[str, Any]], changes: dict[str, Any]
+) -> None:
+    """Change some fields and notify listeners, keeping the poll schedule.
+
+    Works for every backend's coordinator.  ``async_set_updated_data`` would
+    reschedule the next poll, so a caller that runs more often than the poll
+    interval (a WebSocket reconnecting every ~30 s) would stop REST polling
+    altogether (#50).
+    """
+    if coordinator.data is None:
+        return
+    coordinator.data = {**coordinator.data, **changes}
+    coordinator.last_update_success = True
+    coordinator.async_update_listeners()
 
 
 class FoxESSDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -374,7 +392,7 @@ class FoxESSDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         try:
             mode = self.inverter.get_current_mode()
-            data["_work_mode"] = mode.value if mode is not None else None
+            data["_work_mode"] = str(mode) if mode is not None else None
         except Exception:
             _LOGGER.debug("Failed to fetch work mode, skipping", exc_info=True)
             data["_work_mode"] = None
@@ -740,7 +758,7 @@ class FoxESSDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return
         when = now if now is not None else dt_util.now()
         mode = self.inverter.work_mode_at(when)
-        value = mode.value if mode is not None else None
+        value = str(mode) if mode is not None else None
         if self.data.get("_work_mode") == value:
             return
         merged = dict(self.data)
@@ -1048,6 +1066,7 @@ class FoxESSLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         client: FoxESSLocalClient,
         update_interval_seconds: int,
         *,
+        backend: LocalScheduleBackend | None = None,
         stream_idle_timeout_s: float = 20.0,
         reconnect_delay_s: float = 5.0,
         max_reconnect_delay_s: float = 60.0,
@@ -1059,6 +1078,7 @@ class FoxESSLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             update_interval=datetime.timedelta(seconds=update_interval_seconds),
         )
         self.client = client
+        self._backend = backend
         self.stream_connected = False
         self.last_stream_error: str | None = None
         self._last_event_id: int | None = None
@@ -1073,6 +1093,9 @@ class FoxESSLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             state = await self.client.get_state()
         except LocalGatewayError as err:
             raise UpdateFailed(f"Local gateway [{err.code}]: {err}") from err
+        if self._backend is not None:
+            self._backend.observe_state(state)
+            await self._backend.async_retry_cleanup()
         return map_state(state)
 
     def _overlay(self, values: dict[str, Any]) -> None:
@@ -1098,6 +1121,8 @@ class FoxESSLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if name == "snapshot":
             self._overlay(map_snapshot_event(payload))
         elif name == "config" and isinstance(payload.get("state"), dict):
+            if self._backend is not None:
+                self._backend.observe_state(payload["state"])
             self._overlay(map_state(payload["state"]))
         elif name == "connection":
             self._overlay({"_gateway_online": payload.get("state") == "online"})

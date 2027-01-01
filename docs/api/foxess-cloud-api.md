@@ -236,9 +236,24 @@ WebSocket telemetry stream or BMS cell temperature.
    the `token` header on subsequent requests, **and** it is included
    in the input to subsequent signature computations.
 
+#### v2 login
+
+Some accounts are unknown to the login above, which then returns errno
+`41030` ("Username not found"). The current site
+(`www.foxesscloud.com/v2`) logs in with:
+
+- **POST** `https://www.foxesscloud.com/foxess/biz/auth/login`
+- Body: `{"account": "<username>", "password": "<MD5_hex_of_password>"}`
+- The same headers, plus `X-Auth-Platform: FOX_CLOUD_WEB_2_0` and
+  `application: FOX_CLOUD_WEB_2_0`, which the site sends on every request.
+  Whether the server requires them has not been tested.
+
+The response has the same shape, and its token works on
+`/dew/v0/wsmaitian`.
+
 The token has an effective TTL of ~12 hours. Cache it; refresh
 proactively. Errno `41808` (invalid) or `41809` (expired) on any
-follow-up request means re-login.
+follow-up request means re-login. The v2 site treats `41819` the same way.
 
 ### WASM signature
 
@@ -544,7 +559,9 @@ Response (`result`):
 }
 ```
 
-The top-level `enable` flag is the master scheduler switch. The
+The top-level `enable` flag reflects the schedule. Whether it follows
+the master switch is **unverified**; read the switch from
+`scheduler/get/flag` (below). The
 groups list contains all configured slots, including unused
 "placeholder" slots (recognisable by `workMode: "Invalid"` and
 `enable: 0`) that the inverter pre-allocates. Group dicts also
@@ -571,7 +588,7 @@ against real hardware — so the integration enables it explicitly before
 writing groups rather than relying on the coupling.
 
 Schedule groups are **inert while the switch is off**: the inverter
-ignores the group list and behaves as SelfUse. This is a silent failure —
+ignores the group list and follows its own `WorkMode` setting. This is a silent failure —
 `scheduler/enable` still answers `errno 0` and `scheduler/get` still
 returns the groups — so a client that assumes the coupling writes
 schedules that never fire, with nothing to show the user. Verifying the
@@ -660,7 +677,8 @@ the next hour) the client must:
 
 ### Web-portal endpoints (optional)
 
-- **`POST /basic/v0/user/login`** — login, returns session token.
+- **`POST /basic/v0/user/login`** (v1) and
+  **`POST /foxess/biz/auth/login`** (v2) — login, returns session token.
   See §3.
 - **`GET /dew/v0/device/detail?id=<batteryCompoundId>&category=battery`** —
   BMS cell temperature lookup, where `batteryCompoundId` is
@@ -852,14 +870,14 @@ The full-replacement model means: if you skip a group on the way
 back, you lose it. Always echo back unrelated groups (after
 sanitisation) when modifying one.
 
-### Auto-disabled groups (gotcha)
+### Disabled groups
 
-Groups whose time window has passed for the day appear in the
-`scheduler/get` response with `enable: 0`. They are **not** "deleted
-and should be dropped"; FoxESS auto-flips them off so they don't
-re-trigger today, then re-enables them tomorrow. Filtering on
-`enable == 1` to identify "active" groups will silently destroy any
-recurring daily slot whose window has already elapsed.
+A group applies every day until it is changed; FoxESS does not switch it
+off when its window has passed. One returned with `enable: 0` was
+switched off by the user or another client. Echo it back **as it is**:
+filtering on `enable == 1` deletes it, and writing `enable: 1` starts a
+window its owner turned off. (Earlier versions of this document said that
+FoxESS switches groups off after their window. That was a mistake.)
 
 The right filter is `workMode != "Invalid"`. Treat only `Invalid`
 as the placeholder marker.

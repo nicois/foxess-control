@@ -19,6 +19,7 @@ from homeassistant.helpers.event import (
 )
 from homeassistant.util import dt as dt_util
 
+from .adapter import ControlRefusedError, WriteBudgetExhaustedError
 from .algorithms import (
     PEAK_DECAY_PER_TICK,
     calculate_charge_power,
@@ -27,6 +28,7 @@ from .algorithms import (
     calculate_discharge_power,
     clamp_export_limit_w,
     is_charge_target_reachable,
+    safety_floor_w,
     should_suspend_discharge,
 )
 from .const import (
@@ -37,6 +39,8 @@ from .const import (
     MAX_SOC_UNAVAILABLE_COUNT,
     SMART_CHARGE_ADJUST_SECONDS,
     SMART_DISCHARGE_CHECK_SECONDS,
+    WRITE_RESERVE,
+    WRITE_RESERVE_TEARDOWN,
 )
 from .domain_data import get_domain_data, get_first_coordinator
 from .events import (
@@ -54,6 +58,7 @@ from .session import (
     session_data_from_charge_state,
     session_data_from_discharge_state,
 )
+from .taper import MIN_REQUESTED_W
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -472,6 +477,30 @@ def _record_breaker_open(
         _LOGGER.debug("Failed to record breaker opening (non-critical)", exc_info=True)
 
 
+def _may_write(
+    adapter: InverterAdapter, cur_state: dict[str, Any], reserve: int
+) -> bool:
+    """Whether a write now would leave *reserve* writes in the budget.
+
+    A refusal is shown on the session (C-026): the power stays where it is
+    until ``pacing_paused_until``.
+    """
+    budget = adapter.write_budget()
+    if budget is None or budget.remaining > reserve:
+        return True
+    if not cur_state.get("pacing_paused"):
+        _LOGGER.info(
+            "Smart session: %d control write(s) left, keeping them to suspend "
+            "and end the session; power stays as it is",
+            budget.remaining,
+        )
+    cur_state["pacing_paused"] = True
+    cur_state["pacing_paused_until"] = (
+        budget.next_free_at.isoformat() if budget.next_free_at is not None else None
+    )
+    return False
+
+
 async def _with_circuit_breaker(
     cur_state: dict[str, Any],
     session_label: str,
@@ -523,6 +552,8 @@ async def _with_circuit_breaker(
         )
         return
 
+    cur_state["pacing_paused"] = False
+    cur_state["pacing_paused_until"] = None
     try:
         await inner_fn(cur_state)
         cur_state["consecutive_error_count"] = 0
@@ -533,6 +564,22 @@ async def _with_circuit_breaker(
             cur_state["circuit_open"] = False
             cur_state["circuit_open_ticks"] = 0
             cur_state.pop("circuit_open_since", None)
+    except WriteBudgetExhaustedError as err:
+        _LOGGER.info("Smart %s: %s", session_label, err)
+        cur_state["pacing_paused"] = True
+    except ControlRefusedError as err:
+        # Retrying cannot help, and neither can a replay of the session.
+        _LOGGER.error("Smart %s: control refused, ending: %s", session_label, err)
+        _record_error(
+            hass,
+            domain,
+            f"{session_label.capitalize()} session ended: {err}",
+            session_type=session_label,
+        )
+        try:
+            await on_abort()
+        except Exception:
+            _LOGGER.exception("Smart %s: cleanup also failed", session_label)
     except Exception as err:
         count = cur_state.get("consecutive_error_count", 0) + 1
         cur_state["consecutive_error_count"] = count
@@ -578,6 +625,36 @@ TEMP_STABILITY_SECONDS = 600  # 10 minutes
 TEMP_DEFICIT_THRESHOLD = 0.95  # actual must be < 95% of requested
 
 
+def _discharge_taper_request_w(
+    hass: HomeAssistant, domain: str, cur_state: dict[str, Any]
+) -> float | None:
+    """Battery discharge this tick would deliver if the BMS did not limit it.
+
+    The inverter's output is ``fdPwr``, or the export limit plus the house
+    load when that is lower; DC solar supplies part of it, so the battery
+    is asked for the rest.  ``None`` when an input is missing: the tick
+    can then bound the BMS limit but not measure it (D-011).
+    """
+    pv_kw = _get_coordinator_value(hass, domain, "pvPower")
+    if pv_kw is None:
+        return None
+    output_w = float(cur_state["last_power_w"])
+    if _has_export_limit_entity(hass, domain):
+        # The actuator holds whatever was last set; until this session has
+        # written it, the cap on the output is unknown.
+        export_w = cur_state.get("last_export_limit_written_w")
+        if export_w is None:
+            return None
+    else:
+        export_w = _get_grid_export_limit(hass, domain) or None
+    if export_w is not None:
+        loads_kw = _get_coordinator_value(hass, domain, "loadsPower")
+        if loads_kw is None:
+            return None
+        output_w = min(output_w, float(export_w) + loads_kw * 1000)
+    return output_w - pv_kw * 1000
+
+
 def _record_taper_observation(
     hass: HomeAssistant,
     domain: str,
@@ -586,20 +663,26 @@ def _record_taper_observation(
     soc: float,
     coordinator_var: str,
     record_fn_name: str,
+    *,
+    request_w: float | None,
     save_every: int,
     interval_seconds: int,
 ) -> None:
-    """Record a taper observation if conditions are met.
+    """Record what this tick shows about the BMS limit (D-011).
 
-    Shared between charge and discharge listeners.
+    Shared between charge and discharge listeners.  *request_w* is the
+    battery power the tick asked for, after everything except the BMS
+    that limits it; ``None`` when that is unknown.
 
-    *interval_seconds* is the listener tick interval (300 for charge,
-    60 for discharge).  Temperature-based taper recording requires the
-    actual power to stay below ``TEMP_DEFICIT_THRESHOLD`` of the
-    requested power for ``TEMP_STABILITY_SECONDS`` consecutive seconds
-    before a temperature observation is recorded.
+    A shortfall (actual below ``TEMP_DEFICIT_THRESHOLD`` of the request)
+    is the BMS limiting: ``actual / max_power_w`` is recorded.  A met
+    request only shows the limit is at least that, so it lifts a lower
+    bin and creates none, except at full power where it measures "no
+    taper".  Temperature taper needs a shortfall sustained for
+    ``TEMP_STABILITY_SECONDS``; *interval_seconds* is the tick interval
+    (300 for charge, 60 for discharge).
     """
-    if taper is None or cur_state.get("last_power_w", 0) < 500:
+    if taper is None or cur_state.get("last_power_w", 0) < MIN_REQUESTED_W:
         cur_state["taper_deficit_streak"] = 0
         return
     actual_kw = _get_coordinator_value(hass, domain, coordinator_var)
@@ -608,28 +691,34 @@ def _record_taper_observation(
         return
 
     actual_w = actual_kw * 1000
-    # Use max_power_w (inverter maximum) as the denominator, not
-    # last_power_w (paced request).  The taper ratio represents "what
-    # fraction of maximum power does the BMS actually accept at this
-    # SoC", not "what fraction of the paced request was delivered".
-    # When pacing reduces last_power_w below the BMS limit, using it
-    # as the denominator yields actual/paced > 1.0, clamped to 1.0,
-    # hiding the taper entirely.
+    # The ratio is against the inverter maximum: "what fraction of
+    # maximum does the BMS accept at this SoC".
     max_power_w = cur_state.get("max_power_w", cur_state["last_power_w"])
-
-    # Always record SoC-based taper (existing behavior, no stability gate)
-    getattr(taper, record_fn_name)(soc, max_power_w, actual_w)
-    emit_event(
-        _LOGGER,
-        TAPER_UPDATE,
-        kind=record_fn_name,
-        soc=soc,
-        requested_w=max_power_w,
-        actual_w=actual_w,
+    shortfall = (
+        request_w is not None
+        and request_w >= MIN_REQUESTED_W
+        and actual_w < request_w * TEMP_DEFICIT_THRESHOLD
+    )
+    full_power = (
+        request_w is not None and request_w >= max_power_w * TEMP_DEFICIT_THRESHOLD
     )
 
-    # Temperature recording: require sustained deficit for TEMP_STABILITY_SECONDS
-    if actual_w < max_power_w * TEMP_DEFICIT_THRESHOLD:
+    if shortfall or full_power:
+        getattr(taper, record_fn_name)(soc, max_power_w, actual_w)
+        emit_event(
+            _LOGGER,
+            TAPER_UPDATE,
+            kind=record_fn_name,
+            soc=soc,
+            requested_w=request_w,
+            max_power_w=max_power_w,
+            actual_w=actual_w,
+        )
+    else:
+        floor_fn = record_fn_name.replace("record_", "raise_") + "_floor"
+        getattr(taper, floor_fn)(soc, max_power_w, actual_w)
+
+    if shortfall:
         cur_state["taper_deficit_streak"] = cur_state.get("taper_deficit_streak", 0) + 1
     else:
         cur_state["taper_deficit_streak"] = 0
@@ -661,6 +750,10 @@ def cancel_smart_charge(
     Returns the deferred WS shutdown coroutine (if any) from the cancel hook.
     Callers should await it AFTER override removal completes.
     """
+    if clear_storage:
+        # The session is over, so is its repair (#65).  A reload keeps the
+        # stored session, which resumes and re-checks reachability.
+        _clear_unreachable_issue(hass, domain)
     return cancel_smart_session(
         get_domain_data(hass, domain),
         "smart_charge_state",
@@ -905,6 +998,7 @@ def setup_smart_charge_listeners(
                 cur_soc,
                 "batChargePower",
                 "record_charge",
+                request_w=cur_state["last_power_w"],
                 save_every=3,
                 interval_seconds=SMART_CHARGE_ADJUST_SECONDS,
             )
@@ -1000,6 +1094,8 @@ def setup_smart_charge_listeners(
             # Deadline reached — transitioning to active now; drop any
             # pending wake so it can't re-fire after the transition.
             _cancel_deferred_wake(cur_state)
+            if not _may_write(adapter, cur_state, WRITE_RESERVE_TEARDOWN):
+                return
 
             # Time to start charging
             new_power = (
@@ -1192,6 +1288,12 @@ def setup_smart_charge_listeners(
             )
             return
 
+        previous_power = cur_state["last_power_w"]
+        if new_power != previous_power and not _may_write(
+            adapter, cur_state, WRITE_RESERVE
+        ):
+            new_power = previous_power
+
         if new_power != cur_state["last_power_w"]:
             _LOGGER.info(
                 "Smart charge: adjusting power %dW -> %dW"
@@ -1256,7 +1358,11 @@ def setup_smart_charge_listeners(
             fd_soc=100,
             call_site="charge_adjust",
         )
-        await adapter.apply_mode(hass, WorkMode.FORCE_CHARGE, new_power, fd_soc=100)
+        try:
+            await adapter.apply_mode(hass, WorkMode.FORCE_CHARGE, new_power, fd_soc=100)
+        except WriteBudgetExhaustedError:
+            cur_state["last_power_w"] = previous_power
+            raise
 
         # Re-check state after await
         if not _is_my_session():
@@ -1437,6 +1543,9 @@ def setup_smart_discharge_listeners(
             )
             return True
 
+        if not _may_write(adapter, cur_state, WRITE_RESERVE_TEARDOWN):
+            return True
+
         remaining_h = (cur_state["end"] - now_dt).total_seconds() / 3600.0
         use_export_actuator = _has_export_limit_entity(hass, domain)
         if use_export_actuator:
@@ -1553,6 +1662,21 @@ def setup_smart_discharge_listeners(
                 name=f"{domain}_save_discharge_session",
             )
             return False, feedin_limit
+
+        if feedin_now < feedin_start:
+            # The inverter's lifetime counter started again (replacement or
+            # firmware reset).  Keep what was exported up to the last reading
+            # instead of booking a negative amount.
+            feedin_last = cur_state.get("feedin_prev_kwh", feedin_start)
+            _LOGGER.warning(
+                "Smart discharge: feed-in counter went back from %.2f to %.2f "
+                "kWh; continuing from there",
+                feedin_last,
+                feedin_now,
+            )
+            feedin_start = feedin_now - (feedin_last - feedin_start)
+            cur_state["feedin_start_kwh"] = feedin_start
+            cur_state["feedin_prev_kwh"] = feedin_now
 
         exported = feedin_now - feedin_start
         if exported >= feedin_limit:
@@ -1821,6 +1945,7 @@ def setup_smart_discharge_listeners(
                 new_power,
                 min_change,
             )
+            previous_power = cur_state["last_power_w"]
             cur_state["last_power_w"] = 0
             emit_schedule_write(
                 _LOGGER,
@@ -1829,9 +1954,13 @@ def setup_smart_discharge_listeners(
                 fd_soc=cur_state.get("min_soc", 11),
                 call_site="discharge_feedin_self_use",
             )
-            await adapter.apply_mode(
-                hass, WorkMode.SELF_USE, 0, fd_soc=cur_state.get("min_soc", 11)
-            )
+            try:
+                await adapter.apply_mode(
+                    hass, WorkMode.SELF_USE, 0, fd_soc=cur_state.get("min_soc", 11)
+                )
+            except WriteBudgetExhaustedError:
+                cur_state["last_power_w"] = previous_power
+                raise
             if not _is_my_session():
                 return
             _ds = get_domain_data(hass, domain).smart_discharge_state
@@ -1848,8 +1977,20 @@ def setup_smart_discharge_listeners(
         should_update = (
             power_delta >= min_change or new_power == cur_state["max_power_w"]
         )
-        if was_suspended and not cur_state.get("suspended"):
+        resuming = was_suspended and not cur_state.get("suspended")
+        if resuming:
             should_update = True
+
+        previous_power = cur_state.get("last_power_w", 0)
+        if should_update and (resuming or new_power != previous_power):
+            # Below the C-001 floor the house may be importing already.
+            below_floor = previous_power < safety_floor_w(peak)
+            reserve = WRITE_RESERVE_TEARDOWN if below_floor else WRITE_RESERVE
+            if not _may_write(adapter, cur_state, reserve):
+                if resuming:
+                    cur_state["suspended"] = True
+                    return
+                should_update = False
 
         if should_update and new_power != cur_state.get("last_power_w", 0):
             _LOGGER.info(
@@ -1884,12 +2025,18 @@ def setup_smart_discharge_listeners(
             fd_soc=cur_state.get("min_soc", 11),
             call_site="discharge_adjust",
         )
-        await adapter.apply_mode(
-            hass,
-            WorkMode.FORCE_DISCHARGE,
-            cur_state["last_power_w"],
-            fd_soc=cur_state.get("min_soc", 11),
-        )
+        try:
+            await adapter.apply_mode(
+                hass,
+                WorkMode.FORCE_DISCHARGE,
+                cur_state["last_power_w"],
+                fd_soc=cur_state.get("min_soc", 11),
+            )
+        except WriteBudgetExhaustedError:
+            cur_state["last_power_w"] = previous_power
+            if resuming:
+                cur_state["suspended"] = True
+            raise
         if not _is_my_session():
             return
         _ds = get_domain_data(hass, domain).smart_discharge_state
@@ -2016,6 +2163,7 @@ def setup_smart_discharge_listeners(
                 soc_value,
                 "batDischargePower",
                 "record_discharge",
+                request_w=_discharge_taper_request_w(hass, domain, cur_state),
                 save_every=5,
                 interval_seconds=SMART_DISCHARGE_CHECK_SECONDS,
             )

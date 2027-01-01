@@ -356,12 +356,16 @@
         "description": "Provide your FoxESS Cloud web login for ~5-second real-time data during forced discharge. This reduces the risk of accidental grid import from load spikes. Leave blank to use standard 5-minute polling. You may enter your password or its MD5 hash.",
         "data": {
           "web_username": "Web Username",
-          "web_password": "Web Password (or MD5 hash)"
+          "web_password": "Web Password (or MD5 hash)",
+          "web_login_version": "Accesso web"
+        },
+        "data_description": {
+          "web_login_version": "Automatico (consigliato) prova l'accesso originale, poi quello v2 se FoxESS non vi riconosce il nome utente. Scegli v1 o v2 per usare sempre lo stesso."
         }
       },
       "local": {
         "title": "FoxESS Control — gateway locale",
-        "description": "Collegati a un gateway foxess-local nella tua rete. Lascia vuoto il token se il gateway consente l'accesso pubblico in sola lettura. Si consiglia un token con ruolo standard, così la carica e la scarica intelligenti potranno usarlo quando il controllo locale sarà disponibile.",
+        "description": "Collegati a un gateway foxess-local nella tua rete. Crea un token nell'interfaccia web del gateway (More → Settings → Access tokens). Assegnagli il ruolo standard: serve alla carica e alla scarica intelligenti e alle altre azioni. Un token read-only fornisce solo i sensori.",
         "data": {
           "local_url": "URL del gateway",
           "local_token": "Token di accesso"
@@ -378,7 +382,7 @@
       },
       "reconfigure_local": {
         "title": "Gateway locale (foxess-local)",
-        "description": "Collega questo inverter tramite un gateway foxess-local nella tua rete. Entità, cronologia, dashboard e impostazioni vengono mantenute, così come le credenziali cloud per tornare indietro. La carica e la scarica intelligenti non sono ancora disponibili con il backend locale.",
+        "description": "Collega questo inverter tramite un gateway foxess-local nella tua rete. Entità, cronologia, dashboard e impostazioni vengono mantenute, così come le credenziali cloud per tornare indietro. Il controllo richiede un token con ruolo standard e foxess-local v0.12.0-rc.3 o successivo.",
         "data": {
           "local_url": "URL del gateway",
           "local_token": "Token di accesso"
@@ -405,6 +409,7 @@
       "ws_connect_failed": "Could not establish a WebSocket connection. Login succeeded but the real-time stream is unavailable.",
       "local_cannot_connect": "Impossibile raggiungere il gateway foxess-local. Controlla l'URL e che il gateway sia in funzione.",
       "local_invalid_auth": "Il gateway ha rifiutato il token. Controllalo e verifica che il suo ruolo sia almeno read-only.",
+      "local_token_required": "Inserisci un token di accesso. Crealo nell'interfaccia web del gateway (More → Settings → Access tokens).",
       "inverter_not_identified": "Il gateway non ha ancora identificato l'inverter. Attendi che il gateway mostri l'inverter online, poi riprova."
     }
   },
@@ -464,8 +469,17 @@
     "schedule_conflict": {
       "message": "La nuova finestra {new_mode} è in conflitto con una forzatura {existing_mode} esistente ({time_range})."
     },
-    "local_control_unavailable": {
-      "message": "Il controllo non è ancora disponibile con il gateway locale; per ora questo backend fornisce solo sensori. Usa il backend FoxESS Cloud o foxess_modbus per carica e scarica intelligenti e le modalità forzate."
+    "local_no_place": {
+      "message": "Nella programmazione dell'inverter non c'è posto per questa fascia: {error}."
+    },
+    "local_control_refused": {
+      "message": "foxess-local ha rifiutato di controllare l'inverter: {error}"
+    },
+    "local_write_budget": {
+      "message": "Il limite di scritture di foxess-local è esaurito. La prossima modifica sarà possibile alle {time}."
+    },
+    "local_gateway_error": {
+      "message": "foxess-local non ha potuto eseguire la modifica: {error}"
     }
   },
   "issues": {
@@ -496,6 +510,38 @@
     "unowned_schedule_groups": {
       "title": "Gruppi di pianificazione non creati da questa integrazione",
       "description": "La pianificazione dell'inverter contiene questi gruppi, che questa versione di FoxESS Control non risulta aver creato:\n\n{groups}\n\nSe li ha creati nell'app FoxESS, vengono mantenuti così come sono e può ignorare questo avviso.\n\nIn caso contrario, potrebbero provenire da una versione precedente. Si ripetono ogni giorno finché non vengono rimossi: li elimini nell'app FoxESS o usi l'azione `clear_overrides`."
+    },
+    "local_gateway_too_old": {
+      "title": "foxess-local è troppo vecchio per controllare l'inverter",
+      "description": "{reason}\n\nI sensori continuano a funzionare. Aggiorna foxess-local e riprova."
+    },
+    "local_write_unsupported": {
+      "title": "foxess-local non può controllare questo inverter",
+      "description": "foxess-local non sa scrivere questa impostazione sul tuo **{model}**:\n\n`{reason}`\n\nI sensori continuano a funzionare. Per il controllo usa il cloud FoxESS o foxess_modbus."
+    },
+    "local_write_unverified": {
+      "title": "foxess-local non è stato testato per controllare questo inverter",
+      "description": "foxess-local non ha confermato le scritture della programmazione sul tuo **{model}** con il suo firmware:\n\n`{reason}`\n\nUn installatore può consentire le scritture non testate in foxess-local. I sensori funzionano in ogni caso."
+    },
+    "local_checks_failing": {
+      "title": "I controlli di foxess-local gli impediscono di scrivere",
+      "description": "Secondo i suoi controlli, foxess-local potrebbe leggere male questo inverter e quindi rifiuta ogni scrittura:\n\n`{reason}`\n\nConsulta la pagina di compatibilità nell'interfaccia web di foxess-local."
+    },
+    "local_token_role": {
+      "title": "Il token di accesso non può controllare l'inverter",
+      "description": "foxess-local ha rifiutato una modifica a causa del token di accesso:\n\n`{reason}`\n\nCrea un token con il ruolo **standard** nell'interfaccia web di foxess-local (More → Settings → Access tokens), poi inseriscilo qui in **⋮ → Riconfigura → Gateway locale**."
+    },
+    "local_power_refused": {
+      "title": "L'inverter ha rifiutato una modifica della programmazione",
+      "description": "Il tuo **{model}** ha rifiutato una modifica della programmazione. foxess-local non conosce la potenza massima accettata da questo modello, quindi dal nome sono stati ipotizzati **{power} W**, che possono essere troppi.\n\nSe succede di nuovo, imposta una **potenza dell'inverter** più bassa nelle opzioni dell'integrazione."
+    },
+    "local_group_left": {
+      "title": "Impossibile rimuovere un gruppo della programmazione",
+      "description": "FoxESS Control ha creato questi gruppi per una sessione terminata, ma foxess-local rifiuta di rimuoverli:\n\n{groups}\n\nSi ripetono ogni giorno finché non vengono rimossi. Si riprova ogni minuto; puoi anche eliminarli nell'app FoxESS o in foxess-local."
+    },
+    "local_token_missing": {
+      "title": "Il gateway locale richiede un token di accesso",
+      "description": "**{entry}** si collega a foxess-local senza token di accesso. Le nuove installazioni di foxess-local non lo consentono più e il numero di serie dell'inverter viene mostrato solo con un token.\n\nLa lettura continua a funzionare finché il gateway consente l'accesso pubblico. Per mantenerla, crea un token con il ruolo **standard** nell'interfaccia web del gateway (More → Settings → Access tokens), poi inseriscilo qui in **⋮ → Riconfigura → Gateway locale**."
     }
   },
   "selector": {
@@ -504,6 +550,13 @@
         "auto": "Automatico (v0, altrimenti v1)",
         "v0": "v0",
         "v1": "v1"
+      }
+    },
+    "web_login_version": {
+      "options": {
+        "auto": "Automatico (v1, altrimenti v2)",
+        "v1": "v1",
+        "v2": "v2"
       }
     }
   }

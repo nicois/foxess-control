@@ -7,15 +7,16 @@ Requires: podman, playwright (chromium), PyJWT
 from __future__ import annotations
 
 import contextlib
-import datetime
 import os
 import re
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
 from playwright.sync_api import Error as PlaywrightError
 
+from ._window import tight_window
 from .conftest import (
     E2EConditionTimeout,
     E2EPanelLoadError,
@@ -90,6 +91,30 @@ def _wait_for_card_text(
 _UNSET: object = object()
 
 
+def _evaluate_on_card(
+    page: Page, expression: str, arg: object, *, card_timeout_s: float = 30
+) -> Any:
+    """``page.evaluate``, waiting for the card the expression works on.
+
+    An expression that finds no card (or one without ``_hass``) returns
+    ``{no_card: true}`` before touching anything, so it is safe to run again.
+    Waiting for the card *beforehand* cannot rule this out: a background
+    navigation between that wait and this call leaves a page whose card is
+    not wired up yet, and raises nothing (E2E run 52660446762).
+    """
+    deadline = time.monotonic() + card_timeout_s
+    while True:
+        result = (
+            page.evaluate(expression)
+            if arg is _UNSET
+            else page.evaluate(expression, arg)
+        )
+        missing = isinstance(result, dict) and result.get("no_card")
+        if not missing or time.monotonic() >= deadline:
+            return result
+        page.wait_for_timeout(250)
+
+
 def _safe_evaluate(
     page: Page,
     expression: str,
@@ -140,9 +165,7 @@ def _safe_evaluate(
     last_exc: PlaywrightError | None = None
     for attempt in range(retries + 1):
         try:
-            if arg is _UNSET:
-                return page.evaluate(expression)
-            return page.evaluate(expression, arg)
+            return _evaluate_on_card(page, expression, arg)
         except PlaywrightError as exc:
             msg = str(exc)
             if "Execution context was destroyed" not in msg and "navigating" not in msg:
@@ -392,26 +415,6 @@ def _parse_power_kw(text: str) -> float:
     if m.group(2) == "W":
         value /= 1000
     return value
-
-
-def _tight_window(minutes: int = 30) -> tuple[str, str]:
-    """Return a tight window starting ~2 min before now (UTC).
-
-    Avoids midnight crossings (C-009): clamps end to 23:59 and
-    ensures start >= 00:00.  When ``now`` is near midnight the
-    window shifts so the current minute always falls inside [start, end).
-    """
-    now = datetime.datetime.now(tz=datetime.UTC)
-    now_min = now.hour * 60 + now.minute
-    start_min = max(0, now_min - 2)
-    end_min = start_min + minutes
-    if end_min > 23 * 60 + 59:
-        end_min = 23 * 60 + 59
-        start_min = max(0, end_min - minutes)
-    return (
-        f"{start_min // 60:02d}:{start_min % 60:02d}:00",
-        f"{end_min // 60:02d}:{end_min % 60:02d}:00",
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -834,7 +837,7 @@ class TestOverviewCard:
             pytest.skip("data source badge is cloud-specific")
         assert foxess_sim is not None
         foxess_sim.set(soc=80, solar_kw=0, load_kw=0.5)
-        start, end = _tight_window(10)
+        start, end = tight_window(10)
         ha_e2e.call_service(
             "foxess_control",
             "smart_discharge",
@@ -1089,7 +1092,7 @@ class TestControlCard:
     ) -> None:
         """Progress section appears during active discharge."""
         set_inverter_state(connection_mode, foxess_sim, ha_e2e, soc=80, load_kw=0.5)
-        start, end = _tight_window(10)
+        start, end = tight_window(10)
         ha_e2e.call_service(
             "foxess_control",
             "smart_discharge",
@@ -1147,7 +1150,7 @@ class TestControlCard:
         ha_e2e.wait_for_numeric_state(
             "sensor.foxess_battery_soc", "le", 56, timeout_s=120
         )
-        start, end = _tight_window(12)
+        start, end = tight_window(12)
         ha_e2e.call_service(
             "foxess_control",
             "smart_discharge",
@@ -1225,7 +1228,7 @@ class TestControlCard:
     ) -> None:
         """Cancel button hidden when card config has show_cancel: false (D-039)."""
         set_inverter_state(connection_mode, foxess_sim, ha_e2e, soc=80, load_kw=0.5)
-        start, end = _tight_window(10)
+        start, end = tight_window(10)
         ha_e2e.call_service(
             "foxess_control",
             "smart_discharge",
@@ -2198,7 +2201,7 @@ class TestControlCardStaleness:
         click fired the service and re-rendered from unchanged state.
         """
         set_inverter_state(connection_mode, foxess_sim, ha_e2e, soc=80, load_kw=0.5)
-        start, end = _tight_window(20)
+        start, end = tight_window(20)
         ha_e2e.call_service(
             "foxess_control",
             "smart_discharge",
@@ -2991,7 +2994,7 @@ class TestScreenshots:
         set_inverter_state(
             connection_mode, foxess_sim, ha_e2e, soc=80, solar_kw=1.0, load_kw=0.8
         )
-        start, end = _tight_window(10)
+        start, end = tight_window(10)
         ha_e2e.call_service(
             "foxess_control",
             "smart_discharge",
@@ -3078,7 +3081,7 @@ class TestGalleryScreenshots:
         ha_e2e.wait_for_numeric_state(
             "sensor.foxess_battery_soc", "ge", 64, timeout_s=90
         )
-        start, end = _tight_window(15)
+        start, end = tight_window(15)
         ha_e2e.call_service(
             "foxess_control",
             "smart_discharge",
@@ -3121,7 +3124,7 @@ class TestGalleryScreenshots:
         ha_e2e.wait_for_numeric_state(
             "sensor.foxess_battery_soc", "le", 36, timeout_s=90
         )
-        start, end = _tight_window(30)
+        start, end = tight_window(30)
         ha_e2e.call_service(
             "foxess_control",
             "smart_charge",
@@ -3150,7 +3153,7 @@ class TestGalleryScreenshots:
         ha_e2e.wait_for_numeric_state(
             "sensor.foxess_battery_soc", "ge", 79, timeout_s=90
         )
-        start, end = _tight_window(30)
+        start, end = tight_window(30)
         ha_e2e.call_service(
             "foxess_control",
             "smart_discharge",
@@ -3180,7 +3183,7 @@ class TestGalleryScreenshots:
         ha_e2e.wait_for_numeric_state(
             "sensor.foxess_battery_soc", "le", 26, timeout_s=90
         )
-        start, end = _tight_window(10)
+        start, end = tight_window(10)
         ha_e2e.call_service(
             "foxess_control",
             "smart_discharge",

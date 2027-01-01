@@ -8,6 +8,7 @@ import logging
 import os
 import time as _time
 import uuid
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 import voluptuous as vol
@@ -16,6 +17,7 @@ from homeassistant.exceptions import (
     ConfigEntryNotReady,
     ServiceValidationError,
 )
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
@@ -137,6 +139,7 @@ from .const import (
     CONF_MIN_POWER_CHANGE,
     CONF_POLLING_INTERVAL,
     CONF_SCHEDULER_HANDBACK,
+    CONF_WEB_LOGIN_VERSION,
     CONF_WEB_PASSWORD,
     CONF_WEB_USERNAME,
     CONF_WORK_MODE_ENTITY,
@@ -149,6 +152,7 @@ from .const import (
     DEFAULT_MIN_SOC_ON_GRID,
     DEFAULT_POLLING_INTERVAL,
     DEFAULT_SCHEDULER_HANDBACK,
+    DEFAULT_WEB_LOGIN_VERSION,
     DOMAIN,
     PLATFORMS,
     WS_MODE_ALWAYS,
@@ -160,11 +164,14 @@ from .coordinator import (
     FoxESSEntityCoordinator,
     FoxESSLocalCoordinator,
     get_coordinator_soc,  # noqa: F401 — re-exported for tests
+    patch_data,
 )
 from .foxess import FoxESSClient, FoxESSRealtimeWS, FoxESSWebSession, Inverter, WorkMode
+from .foxess.local_client import FoxESSLocalClient, LocalGatewayError
 from .foxess_adapter import (
     FoxESSCloudAdapter,
     FoxESSEntityAdapter,
+    FoxESSLocalAdapter,
     _build_override_group,  # noqa: F401 — re-exported for tests
     _check_schedule_safe,  # noqa: F401 — re-exported for tests
     _groups_overlap,  # noqa: F401 — re-exported for tests
@@ -175,6 +182,7 @@ from .foxess_adapter import (
     _sanitize_group,  # noqa: F401 — re-exported for tests
     _to_minutes,  # noqa: F401 — re-exported for tests
 )
+from .local_backend import LocalScheduleBackend, async_ready_for_recovery
 from .smart_battery.algorithms import (  # noqa: F401
     calculate_charge_power as _calculate_charge_power,
 )
@@ -221,6 +229,7 @@ if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
     from .domain_data import FoxESSControlData
+    from .local_backend import ControlBackend
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -265,7 +274,7 @@ async def _async_remove_override(
 
 def _build_foxess_adapter(
     hass: HomeAssistant,
-    inverter: Inverter | None,
+    inverter: ControlBackend | None,
     state: dict[str, Any],
 ) -> FoxESSCloudAdapter | FoxESSEntityAdapter:
     """Build the appropriate adapter for the current session."""
@@ -295,9 +304,13 @@ def _build_foxess_adapter(
         )
         hass.async_create_task(_maybe_start_realtime_ws(hass))
 
-    adapter = FoxESSCloudAdapter(
+    make_adapter = (
+        partial(FoxESSLocalAdapter, backend=inv)
+        if isinstance(inv, LocalScheduleBackend)
+        else partial(FoxESSCloudAdapter, inverter=inv)
+    )
+    adapter = make_adapter(
         hass=hass,
-        inverter=inv,
         min_soc_on_grid=state.get("min_soc_on_grid", _cfg(hass).min_soc_on_grid),
         api_min_soc=state.get("api_min_soc", _cfg(hass).api_min_soc),
         start=state["start"],
@@ -316,7 +329,7 @@ def _build_foxess_adapter(
 
 def _setup_smart_charge_listeners(
     hass: HomeAssistant,
-    inverter: Inverter | None,
+    inverter: ControlBackend | None,
 ) -> None:
     """Register HA listeners for an active smart charge session.
 
@@ -349,7 +362,7 @@ def _setup_smart_charge_listeners(
 
 def _setup_smart_discharge_listeners(
     hass: HomeAssistant,
-    inverter: Inverter | None,
+    inverter: ControlBackend | None,
 ) -> None:
     """Register HA listeners for an active smart discharge session.
 
@@ -383,7 +396,7 @@ def _setup_smart_discharge_listeners(
 
 
 def _has_matching_schedule_group(
-    inverter: Inverter,
+    inverter: ControlBackend,
     work_mode: WorkMode,
     end_hour: int,
     end_minute: int,
@@ -405,7 +418,7 @@ def _has_matching_schedule_group(
 
 async def _validate_recovery_session(
     hass: HomeAssistant,
-    inverter: Inverter | None,
+    inverter: ControlBackend | None,
     session_data: dict[str, Any],
     stored: dict[str, Any],
     storage_key: str,
@@ -481,7 +494,7 @@ async def _validate_recovery_session(
 
 async def _recover_charge_session(
     hass: HomeAssistant,
-    inverter: Inverter | None,
+    inverter: ControlBackend | None,
     charge_data: dict[str, Any],
     stored: dict[str, Any],
     now: datetime.datetime,
@@ -595,7 +608,7 @@ async def _recover_charge_session(
 
 async def _recover_discharge_session(
     hass: HomeAssistant,
-    inverter: Inverter | None,
+    inverter: ControlBackend | None,
     discharge_data: dict[str, Any],
     stored: dict[str, Any],
     now: datetime.datetime,
@@ -711,7 +724,7 @@ async def _recover_discharge_session(
 
 async def _recover_sessions(
     hass: HomeAssistant,
-    inverter: Inverter | None,
+    inverter: ControlBackend | None,
 ) -> None:
     """Recover or clean up smart sessions persisted before a restart."""
     store: Store[dict[str, Any]] | None = _dd(hass).store
@@ -720,23 +733,6 @@ async def _recover_sessions(
 
     stored: dict[str, Any] | None = await store.async_load()
     if not stored:
-        return
-
-    if inverter is None and not _cfg(hass).entity_mode:
-        # A backend that cannot control the inverter (the read-only local
-        # gateway) can neither resume nor clean up a session. These can only
-        # have been persisted under another backend before a switch, which
-        # the reconfigure flow allows only between sessions.
-        dropped = [k for k in ("smart_charge", "smart_discharge") if k in stored]
-        if dropped:
-            _LOGGER.warning(
-                "Discarding persisted %s: this backend cannot control the "
-                "inverter, so the session cannot be resumed",
-                ", ".join(dropped),
-            )
-            for key in dropped:
-                del stored[key]
-            await store.async_save(stored)
         return
 
     now = dt_util.now()
@@ -984,6 +980,10 @@ def _should_start_realtime_ws(hass: HomeAssistant) -> bool:
     except (ServiceValidationError, KeyError):
         _LOGGER.debug("WS check: no config entry")
         return False
+    if entry.data.get(CONF_BACKEND) == BACKEND_LOCAL:
+        # The gateway streams by itself.  An entry switched from the cloud
+        # keeps its web login for switching back.
+        return False
     if not entry.data.get(CONF_WEB_USERNAME):
         _LOGGER.debug("WS check: no web credentials configured")
         return False
@@ -1140,6 +1140,17 @@ async def _maybe_start_realtime_ws(hass: HomeAssistant) -> None:
             _LOGGER.debug("WS: gate now False with WS running — tearing down")
             await _stop_realtime_ws(hass)
         return
+    # One start at a time.  A connection is only recorded once it is up, so
+    # two concurrent callers would each open one and the first would be
+    # orphaned: never stopped, and streaming after its session ended.
+    async with _dd(hass).ws_lock:
+        # Asked again: the session may have ended while we waited.
+        if _should_start_realtime_ws(hass):
+            await _connect_realtime_ws(hass)
+
+
+async def _connect_realtime_ws(hass: HomeAssistant) -> None:
+    """Open the WebSocket unless one is running.  Caller holds ``ws_lock``."""
     dd = _dd(hass)
     ws_ref = dd.realtime_ws
     if ws_ref is not None and ws_ref.is_active:
@@ -1156,7 +1167,13 @@ async def _maybe_start_realtime_ws(hass: HomeAssistant) -> None:
     if web_session is None:
         _sim = os.environ.get("FOXESS_SIMULATOR_URL")
         web_session = FoxESSWebSession(
-            username, password_md5, base_url=_sim, session=async_get_clientsession(hass)
+            username,
+            password_md5,
+            base_url=_sim,
+            session=async_get_clientsession(hass),
+            login_version=entry.data.get(
+                CONF_WEB_LOGIN_VERSION, DEFAULT_WEB_LOGIN_VERSION
+            ),
         )
         dd.web_session = web_session
 
@@ -1164,6 +1181,7 @@ async def _maybe_start_realtime_ws(hass: HomeAssistant) -> None:
     plant_id: str | None = dd.plant_id
     if plant_id is None:
         inverter = _get_inverter(hass)
+        assert not isinstance(inverter, LocalScheduleBackend)
         try:
             plant_id = await hass.async_add_executor_job(inverter.get_plant_id)
         except Exception:
@@ -1188,9 +1206,7 @@ async def _maybe_start_realtime_ws(hass: HomeAssistant) -> None:
         # Don't pop _realtime_ws here — the WS object may be
         # reconnecting.  _maybe_start_realtime_ws checks is_active
         # and _stop_realtime_ws handles the final cleanup.
-        if coordinator.data is not None:
-            coordinator.data["_data_source"] = "api"
-            coordinator.async_set_updated_data(dict(coordinator.data))
+        patch_data(coordinator, {"_data_source": "api"})
 
     _sim = os.environ.get("FOXESS_SIMULATOR_URL")
     _ws_url = _sim.replace("http://", "ws://") + "/dew/v0/wsmaitian" if _sim else None
@@ -1252,8 +1268,9 @@ async def _stop_realtime_ws(hass: HomeAssistant) -> None:
     if DOMAIN not in hass.data:
         return
     dd = _dd(hass)
-    ws: FoxESSRealtimeWS | None = dd.realtime_ws
-    dd.realtime_ws = None
+    async with dd.ws_lock:  # wait out a start still in flight
+        ws: FoxESSRealtimeWS | None = dd.realtime_ws
+        dd.realtime_ws = None
     if ws is None:
         return
 
@@ -1304,8 +1321,7 @@ async def _stop_realtime_ws(hass: HomeAssistant) -> None:
             and coord.data is not None
             and coord.data.get("_data_source") == "ws"
         ):
-            coord.data["_data_source"] = "api"
-            coord.async_set_updated_data(dict(coord.data))
+            patch_data(coord, {"_data_source": "api"})
 
 
 def _trigger_discharge_listener(hass: HomeAssistant) -> None:
@@ -1326,6 +1342,28 @@ async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
     """Register domain services (called once before any config entry loads)."""
     _register_services(hass)
     return True
+
+
+def _report_missing_local_token(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Ask for a gateway token on an entry set up when it was optional.
+
+    The repair lasts as long as the loaded entry does: entering a token,
+    switching backend and removing the entry all unload it.
+    """
+    if entry.data.get(CONF_LOCAL_TOKEN):
+        return
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        "local_token_missing",
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="local_token_missing",
+        translation_placeholders={"entry": entry.title},
+    )
+    entry.async_on_unload(
+        lambda: ir.async_delete_issue(hass, DOMAIN, "local_token_missing")
+    )
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -1395,8 +1433,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         coordinator = entry_data.coordinator
         if coordinator is not None and coordinator.data is not None:
             old = coordinator.data.get("_work_mode")
-            coordinator.data["_work_mode"] = None
-            coordinator.async_set_updated_data(dict(coordinator.data))
+            patch_data(coordinator, {"_work_mode": None})
             if old:
                 _LOGGER.info("Cleared work mode %s (session ended)", old)
         return ws_stop
@@ -1416,13 +1453,21 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             stored = await store.async_load() or {}
             raw_taper = stored.get("taper_profile")
             profile = (
-                _TaperProfile.from_dict(raw_taper) if raw_taper else _TaperProfile()
+                _TaperProfile.from_stored(raw_taper) if raw_taper else _TaperProfile()
             )
-            if raw_taper and not profile.is_plausible():
-                _LOGGER.warning(
-                    "Taper profile has implausible ratios (likely corrupted "
-                    "by a sensor unit mismatch); resetting to empty"
+            reset_reason = None
+            if raw_taper and _TaperProfile.is_outdated(raw_taper):
+                reset_reason = (
+                    "was learned by an earlier rule that counted paced "
+                    "power as battery taper (issue #50)"
                 )
+            elif raw_taper and not profile.is_plausible():
+                reset_reason = (
+                    "has implausible ratios (likely corrupted by a sensor "
+                    "unit mismatch)"
+                )
+            if reset_reason is not None:
+                _LOGGER.warning("Taper profile %s; resetting to empty", reset_reason)
                 profile = _TaperProfile()
                 stored.pop("taper_profile", None)
                 await store.async_save(stored)
@@ -1439,11 +1484,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     local_mode = entry.data.get(CONF_BACKEND) == BACKEND_LOCAL
 
-    inverter: Inverter | None = None
+    inverter: ControlBackend | None = None
     if local_mode:
-        # Local backend (foxess-local gateway): no cloud Inverter. Phase 1 is
-        # read-only — control services refuse in _get_inverter.
-        pass
+        gateway = FoxESSLocalClient(
+            async_get_clientsession(hass),
+            entry.data[CONF_LOCAL_URL],
+            entry.data.get(CONF_LOCAL_TOKEN) or None,
+        )
+        inverter = LocalScheduleBackend(hass, gateway, entry.data[CONF_DEVICE_SERIAL])
+        try:
+            await async_setup_ownership(hass, inverter, dd.store)
+        except LocalGatewayError as err:
+            raise ConfigEntryNotReady(f"Local gateway [{err.code}]: {err}") from err
     elif api_key:
         client = FoxESSClient(api_key, base_url=sim_url)
         from .domain_data import build_config
@@ -1492,21 +1544,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             FoxESSDataCoordinator | FoxESSEntityCoordinator | FoxESSLocalCoordinator
         ) = FoxESSEntityCoordinator(hass, entity_map, polling_interval)
     elif local_mode:
-        from .foxess.local_client import FoxESSLocalClient
-
+        assert isinstance(inverter, LocalScheduleBackend)
         coordinator = FoxESSLocalCoordinator(
-            hass,
-            FoxESSLocalClient(
-                async_get_clientsession(hass),
-                entry.data[CONF_LOCAL_URL],
-                entry.data.get(CONF_LOCAL_TOKEN) or None,
-            ),
-            polling_interval,
+            hass, gateway, polling_interval, backend=inverter
         )
     else:
         assert inverter is not None
+        assert not isinstance(inverter, LocalScheduleBackend)
         coordinator = FoxESSDataCoordinator(hass, inverter, polling_interval)
     await coordinator.async_config_entry_first_refresh()
+    if isinstance(inverter, LocalScheduleBackend):
+        await async_ready_for_recovery(inverter, dd.store)
     if isinstance(coordinator, FoxESSLocalCoordinator):
         # The gateway's event stream runs for the life of the entry (it is
         # local and cheap — no session gating like the cloud WebSocket). An
@@ -1516,6 +1564,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             coordinator.async_run_stream(),
             name="foxess_local_event_stream",
         )
+        _report_missing_local_token(hass, entry)
 
     entry_data = FoxESSEntryData(coordinator=coordinator, inverter=inverter)
     dd.entries[entry.entry_id] = entry_data
@@ -1530,7 +1579,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     # Eagerly create the web session so BMS temperature polling works
     # from the first coordinator refresh (not just when WebSocket starts).
-    if entry.data.get(CONF_WEB_USERNAME) and dd.web_session is None:
+    # Not for a local entry, which may keep the login for switching back.
+    if entry.data.get(CONF_WEB_USERNAME) and dd.web_session is None and not local_mode:
         from .foxess.web_session import FoxESSWebSession
 
         _sim = os.environ.get("FOXESS_SIMULATOR_URL")
@@ -1539,6 +1589,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             entry.data[CONF_WEB_PASSWORD],
             base_url=_sim,
             session=async_get_clientsession(hass),
+            login_version=entry.data.get(
+                CONF_WEB_LOGIN_VERSION, DEFAULT_WEB_LOGIN_VERSION
+            ),
         )
         dd.web_session = web_session
 
@@ -1546,14 +1599,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         # Runs as a background task so it doesn't block integration setup
         # (the WS discovery can take up to 75s if no bat data is available).
         if dd.battery_compound_id is None:
+            assert not isinstance(inverter, LocalScheduleBackend)
+            cloud_inverter = inverter
 
             async def _discover_battery_id() -> None:
                 dd_inner: FoxESSControlData = _dd(hass)
                 _plant_id: str | None = dd_inner.plant_id
-                if _plant_id is None and inverter is not None:
+                if _plant_id is None and cloud_inverter is not None:
                     try:
                         _plant_id = await hass.async_add_executor_job(
-                            inverter.get_plant_id
+                            cloud_inverter.get_plant_id
                         )
                         dd_inner.plant_id = _plant_id
                     except Exception:
@@ -1597,7 +1652,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # group is on the inverter, and reconcile is what removes the orphans a
     # failed teardown left behind, so before it "clean" would mean "clean
     # apart from yesterday's leftovers".  Cloud-only; never raises.
-    await async_setup_min_soc_capture(hass, inverter)
+    # The local gateway has no such register.
+    if not isinstance(inverter, LocalScheduleBackend):
+        await async_setup_min_soc_capture(hass, inverter)
 
     # Notify coordinator so sensors reflect recovered session state immediately
     # (otherwise RestoreSensor shows stale text until the first poll).
@@ -1794,9 +1851,10 @@ async def _async_update_options(hass: HomeAssistant, entry: ConfigEntry) -> None
         dd = _dd(hass)
         previous = dd.config
         entry_data = dd.entries.get(entry.entry_id)
+        inverter = entry_data.inverter if entry_data is not None else None
         await async_recapture_on_opt_in(
             hass,
-            entry_data.inverter if entry_data is not None else None,
+            None if isinstance(inverter, LocalScheduleBackend) else inverter,
             was_enabled=bool(previous.scheduler_handback) if previous else False,
             now_enabled=bool(
                 entry.options.get(CONF_SCHEDULER_HANDBACK, DEFAULT_SCHEDULER_HANDBACK)

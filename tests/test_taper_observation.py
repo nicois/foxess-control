@@ -1,11 +1,14 @@
 """Tests for taper observation recording in the listener layer.
 
-Verifies that _record_taper_observation correctly records the BMS taper
-ratio as actual_power / max_power (not actual_power / paced_power).
+A tick tells us what the BMS accepts only when it delivered less than the
+battery was asked for: then ``actual / max_power_w`` measures the limit.
+When the request was met, the limit is only known to be at least
+``actual / max_power_w`` (D-011).
 
-Bug: when charging is paced below max, the denominator was last_power_w
-(the paced request) instead of max_power_w (inverter maximum). This
-causes actual/paced > 1.0, clamped to 1.0, hiding the taper entirely.
+Bug (issue #50 diagnostics): every paced tick recorded ``actual / max``
+as taper, so a 2 kW discharge on a 10.5 kW inverter taught the profile
+that the BMS accepts 19 % at that SoC, and every paced tick counted as a
+temperature deficit (``taper_deficit_streak`` == ``taper_tick``).
 
 Related: C-014 (taper plausibility), D-011 (SoC-indexed taper),
 D-012 (quality gates), D-014 (temperature correction).
@@ -18,185 +21,282 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from smart_battery.taper import TaperProfile
+from smart_battery.taper import TaperBin, TaperProfile
 
 
-def _make_hass_and_state(
+def _state(
     *,
-    coordinator_actual_kw: float | None,
     last_power_w: int,
-    max_power_w: int,
-    bms_temp: float | None = None,
+    max_power_w: int = 10500,
     taper_deficit_streak: int = 0,
-) -> tuple[MagicMock, dict[str, Any]]:
-    """Create minimal mocks for _record_taper_observation.
-
-    Returns (hass_mock, cur_state_dict).
-    """
-    hass = MagicMock()
-    hass.async_create_task = MagicMock()
-
-    cur_state: dict[str, Any] = {
+    **extra: Any,
+) -> dict[str, Any]:
+    return {
         "last_power_w": last_power_w,
         "max_power_w": max_power_w,
         "taper_deficit_streak": taper_deficit_streak,
+        **extra,
     }
-    return hass, cur_state
 
 
-def _call_record(
-    hass: MagicMock,
+def _record(
     cur_state: dict[str, Any],
     taper: TaperProfile,
     soc: float,
-    coordinator_actual_kw: float | None,
+    coordinator: dict[str, float | None],
+    *,
+    discharge: bool = False,
     bms_temp: float | None = None,
-    record_fn_name: str = "record_charge",
-    coordinator_var: str = "batChargePower",
+    export_limit_w: int = 0,
+    export_entity: bool = False,
     interval_seconds: int = 300,
 ) -> None:
-    """Call _record_taper_observation with mocked coordinator lookups."""
-    from smart_battery.listeners import _record_taper_observation
+    """Run one taper observation the way the listener tick does."""
+    from smart_battery.listeners import (
+        _discharge_taper_request_w,
+        _record_taper_observation,
+    )
 
+    hass = MagicMock()
+    hass.async_create_task = MagicMock()
     with (
         patch(
             "smart_battery.listeners._get_coordinator_value",
-            return_value=coordinator_actual_kw,
+            side_effect=lambda _h, _d, var: coordinator.get(var),
         ),
         patch(
             "smart_battery.listeners._get_bms_temperature",
             return_value=bms_temp,
         ),
+        patch(
+            "smart_battery.listeners._get_grid_export_limit",
+            return_value=export_limit_w,
+        ),
+        patch(
+            "smart_battery.listeners._has_export_limit_entity",
+            return_value=export_entity,
+        ),
     ):
+        request_w = (
+            _discharge_taper_request_w(hass, "test_domain", cur_state)
+            if discharge
+            else cur_state["last_power_w"]
+        )
         _record_taper_observation(
             hass,
             "test_domain",
             taper,
             cur_state,
             soc,
-            coordinator_var,
-            record_fn_name,
+            "batDischargePower" if discharge else "batChargePower",
+            "record_discharge" if discharge else "record_charge",
+            request_w=request_w,
             save_every=100,
             interval_seconds=interval_seconds,
         )
 
 
-class TestTaperObservationDenominator:
-    """The recorded taper ratio must use max_power_w as denominator,
-    not last_power_w (the paced request)."""
+class TestMetRequestIsNotTaper:
+    """A paced request the battery met says nothing about a BMS limit."""
 
-    def test_paced_charge_records_correct_taper_ratio(self) -> None:
-        """Production scenario: SoC 81%, max 10500W, paced to 4552W,
-        actual 6380W from BMS. Expected ratio = 6380/10500 = 0.607.
-
-        Bug: used 6380/4552 = 1.40, clamped to 1.0."""
+    def test_paced_charge_met_records_no_taper(self) -> None:
         taper = TaperProfile()
-        hass, state = _make_hass_and_state(
-            coordinator_actual_kw=6.38,
-            last_power_w=4552,
-            max_power_w=10500,
-        )
-        _call_record(hass, state, taper, soc=81.0, coordinator_actual_kw=6.38)
+        state = _state(last_power_w=4552)
+        _record(state, taper, 81.0, {"batChargePower": 4.55})
 
-        assert 81 in taper.charge
-        expected_ratio = 6380 / 10500  # ~0.607
-        assert taper.charge[81].ratio == pytest.approx(expected_ratio, abs=0.01)
+        assert 81 not in taper.charge
+        assert state["taper_deficit_streak"] == 0
 
-    def test_full_power_charge_records_correct_ratio(self) -> None:
-        """When not pacing (last_power_w == max_power_w), ratio should
-        be the same regardless of which denominator is used."""
+    def test_paced_discharge_met_records_no_taper(self) -> None:
+        """The #50 session: ~2 kW paced discharge on a 10.5 kW inverter."""
         taper = TaperProfile()
-        hass, state = _make_hass_and_state(
-            coordinator_actual_kw=10.4,
-            last_power_w=10500,
-            max_power_w=10500,
-        )
-        _call_record(hass, state, taper, soc=69.0, coordinator_actual_kw=10.4)
+        state = _state(last_power_w=2000)
+        for _ in range(15):
+            _record(
+                state,
+                taper,
+                60.0,
+                {"batDischargePower": 2.0, "pvPower": 0.0},
+                discharge=True,
+                bms_temp=20.0,
+                interval_seconds=60,
+            )
 
-        assert 69 in taper.charge
-        expected_ratio = 10400 / 10500  # ~0.990
-        assert taper.charge[69].ratio == pytest.approx(expected_ratio, abs=0.01)
+        assert 60 not in taper.discharge
+        assert not taper.discharge_temp
+        assert state["taper_deficit_streak"] == 0
+        assert state["taper_tick"] == 15
 
-    def test_paced_discharge_records_correct_taper_ratio(self) -> None:
-        """Same bug on the discharge side: paced discharge hides BMS taper."""
+    def test_met_request_raises_a_lower_bin_to_the_bound(self) -> None:
+        """The limit is at least actual/max, so a bin below that is wrong."""
+        taper = TaperProfile(charge={81: TaperBin(ratio=0.3, count=3)})
+        state = _state(last_power_w=6000)
+        _record(state, taper, 81.0, {"batChargePower": 6.0})
+
+        assert taper.charge[81].ratio == pytest.approx(6000 / 10500, abs=0.01)
+        assert taper.charge[81].count == 3
+
+    def test_met_request_keeps_a_higher_bin(self) -> None:
+        taper = TaperProfile(charge={81: TaperBin(ratio=0.9, count=3)})
+        state = _state(last_power_w=6000)
+        _record(state, taper, 81.0, {"batChargePower": 6.0})
+
+        assert taper.charge[81] == TaperBin(ratio=0.9, count=3)
+
+    def test_charge_above_request_is_not_taper(self) -> None:
+        """Solar can push charge above the grid request: still no limit seen."""
         taper = TaperProfile()
-        hass, state = _make_hass_and_state(
-            coordinator_actual_kw=3.5,
-            last_power_w=2000,
-            max_power_w=10500,
-        )
-        _call_record(
-            hass,
+        state = _state(last_power_w=4552)
+        _record(state, taper, 81.0, {"batChargePower": 6.38})
+
+        assert 81 not in taper.charge
+
+
+class TestShortfallIsTaper:
+    """Delivering less than asked is the BMS limit, measured against max."""
+
+    def test_paced_charge_shortfall_records_ratio_against_max(self) -> None:
+        taper = TaperProfile()
+        state = _state(last_power_w=8000)
+        _record(state, taper, 92.0, {"batChargePower": 6.38})
+
+        assert taper.charge[92].ratio == pytest.approx(6380 / 10500, abs=0.01)
+        assert state["taper_deficit_streak"] == 1
+
+    def test_full_power_charge_records_ratio(self) -> None:
+        """A met full-power request measures 'no taper' at this SoC."""
+        taper = TaperProfile()
+        state = _state(last_power_w=10500)
+        _record(state, taper, 69.0, {"batChargePower": 10.4})
+
+        assert taper.charge[69].ratio == pytest.approx(10400 / 10500, abs=0.01)
+
+    def test_discharge_shortfall_at_low_soc(self) -> None:
+        taper = TaperProfile()
+        state = _state(last_power_w=5000)
+        _record(
             state,
             taper,
-            soc=12.0,
-            coordinator_actual_kw=3.5,
-            record_fn_name="record_discharge",
-            coordinator_var="batDischargePower",
+            12.0,
+            {"batDischargePower": 3.5, "pvPower": 0.0},
+            discharge=True,
             interval_seconds=60,
         )
 
-        assert 12 in taper.discharge
-        expected_ratio = 3500 / 10500  # ~0.333
-        assert taper.discharge[12].ratio == pytest.approx(expected_ratio, abs=0.01)
+        assert taper.discharge[12].ratio == pytest.approx(3500 / 10500, abs=0.01)
 
-    def test_actual_below_min_actual_w_still_skipped(self) -> None:
-        """Observations with actual < 50W should still be rejected (D-012)."""
+    def test_sustained_shortfall_records_temperature(self) -> None:
         taper = TaperProfile()
-        hass, state = _make_hass_and_state(
-            coordinator_actual_kw=0.03,  # 30W
-            last_power_w=5000,
-            max_power_w=10500,
-        )
-        _call_record(hass, state, taper, soc=50.0, coordinator_actual_kw=0.03)
-
-        assert 50 not in taper.charge
-
-    def test_low_last_power_skips_observation(self) -> None:
-        """When last_power_w < 500, observation is skipped entirely
-        (the pre-filter on line 341 should still use last_power_w)."""
-        taper = TaperProfile()
-        hass, state = _make_hass_and_state(
-            coordinator_actual_kw=5.0,
-            last_power_w=400,
-            max_power_w=10500,
-        )
-        _call_record(hass, state, taper, soc=50.0, coordinator_actual_kw=5.0)
-
-        assert 50 not in taper.charge
-
-
-class TestTaperObservationTemperatureDenominator:
-    """Temperature recording also needs max_power_w as denominator."""
-
-    def test_temp_recording_uses_max_power_denominator(self) -> None:
-        """Temperature taper recording should also use max_power_w,
-        not last_power_w, as the denominator for the raw ratio."""
-        taper = TaperProfile()
-        hass, state = _make_hass_and_state(
-            coordinator_actual_kw=6.38,
-            last_power_w=4552,
-            max_power_w=10500,
-            # Need sustained deficit streak to trigger temp recording
-            taper_deficit_streak=100,  # already above threshold
-        )
-
-        _call_record(
-            hass,
+        state = _state(last_power_w=8000, taper_deficit_streak=1)
+        _record(
             state,
             taper,
-            soc=81.0,
-            coordinator_actual_kw=6.38,
+            81.0,
+            {"batChargePower": 6.38},
             bms_temp=19.0,
             interval_seconds=300,
         )
 
-        # Temperature recording should have fired (streak sufficient).
-        # The temp factor should reflect max_power_w denominator.
-        # raw_ratio = 6380/10500 = 0.607, soc_ratio = 1.0 (no prior SoC data)
-        # temp_factor = 0.607/1.0 = 0.607
-        assert 19 in taper.charge_temp
-        expected_temp_factor = 6380 / 10500  # ~0.607
-        assert taper.charge_temp[19].ratio == pytest.approx(
-            expected_temp_factor, abs=0.01
+        # raw 6380/10500, SoC ratio untrusted (one observation) -> 1.0
+        assert taper.charge_temp[19].ratio == pytest.approx(6380 / 10500, abs=0.01)
+
+
+class TestDischargeRequestExcludesOtherLimits:
+    """Solar and the export limit also make the battery deliver less."""
+
+    def test_solar_covering_part_of_the_output_is_not_taper(self) -> None:
+        taper = TaperProfile()
+        state = _state(last_power_w=5000)
+        _record(
+            state,
+            taper,
+            50.0,
+            {"batDischargePower": 3.0, "pvPower": 2.0},
+            discharge=True,
         )
+
+        assert 50 not in taper.discharge
+
+    def test_configured_export_limit_is_not_taper(self) -> None:
+        """5 kW asked, 3 kW export limit + 0.5 kW house: 3.5 kW is all it can do."""
+        taper = TaperProfile()
+        state = _state(last_power_w=5000)
+        _record(
+            state,
+            taper,
+            50.0,
+            {"batDischargePower": 3.5, "pvPower": 0.0, "loadsPower": 0.5},
+            discharge=True,
+            export_limit_w=3000,
+        )
+
+        assert 50 not in taper.discharge
+
+    def test_export_actuator_limit_is_not_taper(self) -> None:
+        """fdPwr pinned at max; the written export limit paces the output."""
+        taper = TaperProfile()
+        state = _state(last_power_w=10500, last_export_limit_written_w=3000)
+        _record(
+            state,
+            taper,
+            50.0,
+            {"batDischargePower": 3.5, "pvPower": 0.0, "loadsPower": 0.5},
+            discharge=True,
+            export_entity=True,
+            export_limit_w=5000,
+        )
+
+        assert 50 not in taper.discharge
+
+    def test_unwritten_export_actuator_is_unknown(self) -> None:
+        """Before the session writes the actuator, its limit is unknown."""
+        taper = TaperProfile(discharge={50: TaperBin(ratio=0.2, count=4)})
+        state = _state(last_power_w=10500)
+        _record(
+            state,
+            taper,
+            50.0,
+            {"batDischargePower": 3.5, "pvPower": 0.0, "loadsPower": 0.5},
+            discharge=True,
+            export_entity=True,
+            export_limit_w=5000,
+        )
+
+        assert taper.discharge[50].ratio == pytest.approx(3500 / 10500, abs=0.01)
+        assert taper.discharge[50].count == 4
+        assert state["taper_deficit_streak"] == 0
+
+    def test_unknown_inputs_only_raise_bounds(self) -> None:
+        """Without a PV reading nothing can be measured, only bounded."""
+        taper = TaperProfile(discharge={50: TaperBin(ratio=0.2, count=4)})
+        state = _state(last_power_w=5000)
+        _record(
+            state,
+            taper,
+            50.0,
+            {"batDischargePower": 3.0, "pvPower": None},
+            discharge=True,
+        )
+
+        assert taper.discharge[50].ratio == pytest.approx(3000 / 10500, abs=0.01)
+        assert taper.discharge[50].count == 4
+        assert state["taper_deficit_streak"] == 0
+
+
+class TestQualityGates:
+    """D-012 gates are unchanged."""
+
+    def test_actual_below_min_actual_w_skipped(self) -> None:
+        taper = TaperProfile()
+        state = _state(last_power_w=5000)
+        _record(state, taper, 50.0, {"batChargePower": 0.03})
+
+        assert 50 not in taper.charge
+
+    def test_low_last_power_skips_observation(self) -> None:
+        taper = TaperProfile()
+        state = _state(last_power_w=400)
+        _record(state, taper, 50.0, {"batChargePower": 0.3})
+
+        assert 50 not in taper.charge
+        assert "taper_tick" not in state

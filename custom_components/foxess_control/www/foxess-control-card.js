@@ -51,6 +51,8 @@ const TRANSLATIONS = {
     discharge_suspended: "Discharge Suspended",
     discharge_deferred: "Discharge Deferred",
     window: "Window",
+    pacing_paused: "Power adjustments paused by the gateway's write limit",
+    tomorrow: "tomorrow",
     power: "Power",
     target: "Target",
     min_soc: "Min SoC",
@@ -107,6 +109,8 @@ const TRANSLATIONS = {
     discharge_suspended: "Entladung pausiert",
     discharge_deferred: "Entladung verzögert",
     window: "Zeitfenster",
+    pacing_paused: "Leistungsanpassung pausiert: Schreiblimit des Gateways",
+    tomorrow: "morgen",
     power: "Leistung",
     target: "Ziel",
     min_soc: "Min. SoC",
@@ -163,6 +167,8 @@ const TRANSLATIONS = {
     discharge_suspended: "Décharge suspendue",
     discharge_deferred: "Décharge différée",
     window: "Fenêtre",
+    pacing_paused: "Ajustements de puissance en pause : limite d'écritures de la passerelle",
+    tomorrow: "demain",
     power: "Puissance",
     target: "Objectif",
     min_soc: "SoC min",
@@ -219,6 +225,8 @@ const TRANSLATIONS = {
     discharge_suspended: "Ontladen gepauzeerd",
     discharge_deferred: "Ontlading uitgesteld",
     window: "Tijdvenster",
+    pacing_paused: "Vermogensaanpassing gepauzeerd: schrijflimiet van de gateway",
+    tomorrow: "morgen",
     power: "Vermogen",
     target: "Doel",
     min_soc: "Min SoC",
@@ -275,6 +283,8 @@ const TRANSLATIONS = {
     discharge_suspended: "Descarga suspendida",
     discharge_deferred: "Descarga diferida",
     window: "Ventana",
+    pacing_paused: "Ajustes de potencia en pausa por el límite de escrituras del gateway",
+    tomorrow: "mañana",
     power: "Potencia",
     target: "Objetivo",
     min_soc: "SoC mín",
@@ -331,6 +341,8 @@ const TRANSLATIONS = {
     discharge_suspended: "Scarica sospesa",
     discharge_deferred: "Scarica differita",
     window: "Finestra",
+    pacing_paused: "Regolazioni di potenza in pausa: limite di scritture del gateway",
+    tomorrow: "domani",
     power: "Potenza",
     target: "Obiettivo",
     min_soc: "SoC min",
@@ -387,6 +399,8 @@ const TRANSLATIONS = {
     discharge_suspended: "Rozładowanie wstrzymane",
     discharge_deferred: "Rozładowanie odroczone",
     window: "Okno czasowe",
+    pacing_paused: "Regulacja mocy wstrzymana: limit zapisów bramy",
+    tomorrow: "jutro",
     power: "Moc",
     target: "Cel",
     min_soc: "Min. SoC",
@@ -443,6 +457,8 @@ const TRANSLATIONS = {
     discharge_suspended: "Descarga suspensa",
     discharge_deferred: "Descarga adiada",
     window: "Janela",
+    pacing_paused: "Ajustes de potência em pausa: limite de escritas do gateway",
+    tomorrow: "amanhã",
     power: "Potência",
     target: "Objetivo",
     min_soc: "SoC mín",
@@ -499,6 +515,8 @@ const TRANSLATIONS = {
     discharge_suspended: "放电暂停",
     discharge_deferred: "放电延迟",
     window: "时段",
+    pacing_paused: "功率调整已暂停：网关写入次数限制",
+    tomorrow: "明天",
     power: "功率",
     target: "目标",
     min_soc: "最低电量",
@@ -555,6 +573,8 @@ const TRANSLATIONS = {
     discharge_suspended: "放電一時停止",
     discharge_deferred: "放電遅延中",
     window: "時間帯",
+    pacing_paused: "ゲートウェイの書き込み上限により電力調整を一時停止中",
+    tomorrow: "明日",
     power: "電力",
     target: "目標",
     min_soc: "最低残量",
@@ -1235,7 +1255,7 @@ class FoxESSControlCard extends HTMLElement {
     const current = a.charge_current_soc;
     const startSoc = a.charge_start_soc;
     const remaining = a.charge_remaining || "";
-    const window = a.charge_window || "";
+    const window = this._windowText(a.charge_window, a.charge_start_time);
     const slackS = a.charge_time_slack_s;
     // Match the progress-bar's SoC precision: show two decimals once the
     // interpolated value has drifted from the last confirmed integer, so
@@ -1281,6 +1301,7 @@ class FoxESSControlCard extends HTMLElement {
             <span class="detail-label">${this._t("target")}</span>
             <span class="detail-value">${curStr} → ${target != null ? target : "?"}%</span>
           </div>
+          ${this._renderPacingPaused(a.charge_pacing_paused, a.charge_pacing_paused_until)}
           ${a.charge_deferred_reason ? `
           <div class="detail-row detail-row-wide">
             <span class="detail-label">${this._t("deferred_reason")}</span>
@@ -1296,7 +1317,7 @@ class FoxESSControlCard extends HTMLElement {
     const minSoc = a.discharge_min_soc;
     const current = a.discharge_current_soc;
     const remaining = a.discharge_remaining || "";
-    const window = a.discharge_window || "";
+    const window = this._windowText(a.discharge_window, a.discharge_start_time);
     const slackS = a.discharge_time_slack_s;
     const beforeStart = remaining.startsWith && remaining.startsWith("starts");
     const scheduled = beforeStart || remaining.startsWith("scheduled");
@@ -1332,6 +1353,7 @@ class FoxESSControlCard extends HTMLElement {
             <span class="detail-label">${this._t("power")}</span>
             <span class="detail-value">${this._renderDischargePowerValue(a, power, deferred, scheduled)}</span>
           </div>
+          ${this._renderPacingPaused(a.discharge_pacing_paused, a.discharge_pacing_paused_until)}
           ${a.discharge_safety_floor_w > 0 ? this._renderSafetyFloorRow(a) : ""}
           <div class="detail-row">
             <span class="detail-label">${this._t("min_soc")}</span>
@@ -1350,6 +1372,28 @@ class FoxESSControlCard extends HTMLElement {
         </div>
       </div>
     `;
+  }
+
+  /** Why the power stands still: the gateway's write limit (C-026). */
+  _renderPacingPaused(paused, until) {
+    if (!paused) return "";
+    const resumes = until ? new Date(until) : null;
+    const time = resumes && !Number.isNaN(resumes.getTime())
+      ? ` (→ ${resumes.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })})`
+      : "";
+    return `
+          <div class="detail-row detail-row-wide">
+            <span class="detail-value detail-value-wrap">${this._t("pacing_paused")}${time}</span>
+          </div>`;
+  }
+
+  /** The session window, marked when it starts on a later day (#61). */
+  _windowText(window, startIso) {
+    if (!window) return "";
+    const start = startIso ? new Date(startIso) : null;
+    const today = new Date();
+    today.setHours(23, 59, 59, 999);
+    return start && start > today ? `${this._t("tomorrow")} ${window}` : window;
   }
 
   _renderDischargePowerValue(a, power, deferred, scheduled) {

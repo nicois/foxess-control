@@ -5,9 +5,8 @@ because nobody is draining the pipe.  The default Linux pipe buffer is
 64 KiB; if a subprocess fills it without a reader, the process blocks
 and never finishes starting.
 
-The fix: use ``subprocess.DEVNULL`` for stdout/stderr when the output
-is not needed inline (container logs are captured via ``podman logs``
-in teardown).
+The fix: send stdout/stderr to ``subprocess.DEVNULL`` or, where the
+output explains a failed start, to a file.
 
 Root cause:  ``conftest.py::ha_e2e`` started the container with
 ``stdout=subprocess.PIPE`` but never read from the pipe during the
@@ -90,7 +89,7 @@ class TestConftestStdoutHandling:
 
         Using PIPE without a drain thread causes a deadlock when the
         subprocess fills the 64 KiB pipe buffer.  Container logs are
-        captured via ``podman logs`` in teardown; simulator output is
+        written to a file; simulator output is
         not needed.
         """
         source = _E2E_CONFTEST.read_text()
@@ -117,7 +116,7 @@ class TestConftestStdoutHandling:
                         assert kw.value.attr != "PIPE", (
                             f"{func_name} uses stdout=subprocess.PIPE "
                             "which causes a pipe buffer deadlock under "
-                            "CI load. Use subprocess.DEVNULL instead."
+                            "CI load. Use a file or subprocess.DEVNULL."
                         )
                     elif isinstance(kw.value, ast.Name):
                         assert kw.value.id != "PIPE", (

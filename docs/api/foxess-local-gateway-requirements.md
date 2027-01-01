@@ -1,18 +1,24 @@
 ---
 project: FoxESS Control
 audience: foxess-local gateway developers
-status: requested (not yet implemented in the gateway)
-written: 2026-11-19
-against: foxess-local v0.1.1, /api/v1/openapi.yaml 1.0.0
+status: delivered (§1-§4)
+written: 2026-11-19, updated 2026-12-30
+against: foxess-local v0.12.0-rc.3, /api/v1/openapi.yaml 1.0.0
 ---
 
 # What the foxess-control local backend needs from the gateway
 
 The foxess-control integration is gaining a **local backend** that talks to
-foxess-local instead of the FoxESS cloud. The gateway's current API
-covers it except for two things: **lifetime energy counters** and
-**write-budget visibility**. This document says what the integration
-expects for each, precisely enough to implement and test against.
+foxess-local instead of the FoxESS cloud. This document says what the
+integration expects beyond the gateway's original API, precisely enough to
+implement and test against.
+
+| Need | Status |
+|---|---|
+| §1 Lifetime energy counters | Delivered in v0.2.0 |
+| §2 Write-budget visibility | Delivered in v0.2.0; a token bucket (`recharge_s`) since v0.6.0 |
+| §3 Conditional schedule write | Delivered in v0.12.0-rc.2 |
+| §4 Maximum schedule power | Delivered in v0.12.0-rc.3, for the KH10; other models as their values are confirmed |
 
 Units follow the existing API: watts as integers. New energy fields are
 kWh (see §1).
@@ -124,9 +130,48 @@ Add `write_budget` to `State`, so it appears in `GET /state` and in
    configured value is what `limit` reports. The integration reads
    `limit` and never hard-codes 10.
 
-## 3. Spec discrepancies noticed while reading v1.0.0
+## 3. Conditional schedule write (delivered)
 
-Not blocking. These came up while mapping the live responses to the
+`PUT /schedule` replaces the whole table, so a client that merges its group
+into the table it read could undo a change made in between. Since
+v0.12.0-rc.2 the schedule carries a `revision`. A write that sends it back
+is `409 schedule_changed`, with nothing written, if the inverter's table is
+another one by then. The integration always sends it.
+
+## 4. Maximum schedule power (delivered)
+
+Before v0.12.0-rc.3, `PUT /schedule` accepted `fd_pwr_w` 0..10500 on every
+model. Guessing the device's own limit from its capacity is too high on some
+models (the inverter may refuse the write) and too low on others.
+
+The gateway serves one optional object in `identity` in `GET /state`:
+
+```json
+"schedule_power": {"max_w": 10500, "source": "device"}
+```
+
+- `max_w`: the highest `fd_pwr_w` this inverter accepts in a schedule
+  group. Not the nameplate rating, and not reduced for the current
+  `power_limit_pct`, export limit, temperature or SoC.
+- `source`: `device` (read from the inverter), `model` (a table of
+  confirmed models) or `installer` (a setting).
+- **Absent while unknown.** A default of 10500 could not be told from a
+  real limit.
+- A higher `fd_pwr_w` is refused with `400 invalid_value` before
+  writing, except on a group that is unchanged from the table the inverter
+  holds.
+
+Without a value the integration falls back to its estimate. v0.12.0-rc.3 is
+the oldest gateway it will control an inverter through, so a missing value
+on an identified inverter always means "not confirmed for this model".
+
+Still useful: values for more models. The FoxESS cloud declares the same
+figure as the `fdpwr` maximum in `/op/v3/device/scheduler/get`
+`properties`.
+
+## 5. Spec discrepancies noticed
+
+Noticed in v0.1.1, not blocking. These came up while mapping the live responses to the
 schema:
 
 - `429` and `code: write_budget` appear in the descriptions of

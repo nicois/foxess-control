@@ -66,7 +66,7 @@ serves and any lower-priority goal it trades against.
 - **C-028**: Use simulator over mocks; each test gets independent simulator instance
 - **C-029**: E2E tests for HA-dependent behaviour (containerised HA + Playwright)
 - **C-031**: No flaky tests — investigate root cause, don't skip/xfail/tune params
-- **C-043**: Test infrastructure isolates shared host resources per checkout *and* per run — container names carry a checkout token + run pid + worker id; host ports come from an OS probe plus a host-wide claim, never a path hash; cleanup must *prove* ownership (own run, or a provably dead one) before removing anything. Two concurrent pytest runs on one machine must not interfere.
+- **C-043**: Test infrastructure isolates shared host resources per checkout *and* per run — container names carry a checkout token + run pid + worker id; host ports come from an OS probe outside the ephemeral range plus a host-wide claim, never a path hash; cleanup must *prove* ownership (own run, or a provably dead one) before removing anything. Two concurrent pytest runs on one machine must not interfere.
 
 ## Test Quality
 
@@ -80,7 +80,10 @@ serves and any lower-priority goal it trades against.
 - **Bug fixes**: invoke `/regression-test` BEFORE writing any fix. The test must fail against the current code before the fix is applied.
 - **New features / parameters**: invoke `superpowers:test-driven-development` BEFORE writing implementation code. New parameters added to existing tested functions must have corresponding test cases in the same commit. If the function already has a test class, add cases there; if not, create one.
 - **smart_battery/ edits**: ONLY edit the canonical root `smart_battery/`. Never edit the vendored copy under `custom_components/foxess_control/smart_battery/` directly — the pre-commit hook syncs it automatically.
-- **Releases**: update `CHANGELOG.md` BEFORE bumping the version. The release workflow uses the changelog for release notes — an empty changelog means empty release notes.
+- **Releases**: update `CHANGELOG.md` BEFORE bumping the version. The release workflow uses the changelog for release notes — an empty changelog means empty release notes. A release bumps `custom_components/foxess_control/manifest.json`, `foxess-control/config.yaml` and the changelog heading (`## X.Y.Z-beta.N`), commits `Release X.Y.Z-beta.N: …`, and pushes `develop` with an annotated tag `vX.Y.Z-beta.N`; `release.yml` publishes once CI and E2E pass.
+- **API deviations**: when `foxess/` changes parsing, authentication or endpoint use because the real API differs from FoxESS's docs, update `API_DEVIATIONS.md` in the same change.
+- **Upstream issues**: `triage/` (untracked, if present) holds a note per open issue; run `triage/sync.py` first. Keep it out of `docs/`, which is published.
+- **Machine-specific notes** (tokens' variable names, test hardware) live in `LOCAL.md` (untracked, if present). This repository is public: never copy them into tracked files.
 
 ## Architecture
 

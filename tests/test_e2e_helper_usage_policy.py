@@ -49,6 +49,7 @@ _HELPER_FUNCTIONS: dict[str, frozenset[str]] = {
         {
             # Module-level retry helpers — the canonical retry layer.
             "_safe_evaluate",
+            "_evaluate_on_card",
             "_safe_screenshot",
             "_safe_wait_for_value",
             "_find_card",

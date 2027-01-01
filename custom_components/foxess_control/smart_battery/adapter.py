@@ -9,14 +9,41 @@ the inverter through standard HA ``select`` and ``number`` entities.
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
 from .types import WorkMode
 
 if TYPE_CHECKING:
+    import datetime
+
     from homeassistant.core import HomeAssistant
 
 _LOGGER = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class WriteBudget:
+    """How many more control writes the inverter's gateway will take."""
+
+    remaining: int
+    # When ``remaining`` next goes up by one; None when it is full or unknown.
+    next_free_at: datetime.datetime | None = None
+
+
+class WriteBudgetExhaustedError(Exception):
+    """The write was not made: the budget is spent.
+
+    Not a sign of an unhealthy adapter (C-024): the inverter keeps doing what
+    it was last told, and the next tick tries again.
+    """
+
+
+class ControlRefusedError(Exception):
+    """The inverter's gateway will not accept control until the user acts.
+
+    Retrying cannot help, so a session that meets this ends (C-024).
+    """
 
 
 class InverterAdapter(Protocol):
@@ -46,6 +73,17 @@ class InverterAdapter(Protocol):
 
     def get_max_power_w(self) -> int:
         """Return the inverter's maximum power in watts."""
+        ...
+
+    def write_budget(self) -> WriteBudget | None:
+        """Return the writes left, or ``None`` when they are not rationed.
+
+        The listeners stop adjusting power while few are left, so that a
+        session can always be suspended and ended.  An adapter that returns
+        a budget must not spend a write on an ``apply_mode`` that changes
+        nothing, and raises :class:`WriteBudgetExhaustedError` when it runs
+        out all the same.
+        """
         ...
 
     async def set_export_limit_w(
@@ -141,6 +179,10 @@ class EntityAdapter:
 
     def get_max_power_w(self) -> int:
         return self._max_power_w
+
+    def write_budget(self) -> WriteBudget | None:
+        """Entity writes are not rationed."""
+        return None
 
     async def pre_mode_change(
         self,

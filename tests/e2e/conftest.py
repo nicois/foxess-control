@@ -22,6 +22,7 @@ import hashlib
 import itertools
 import logging
 import os
+import random
 import re
 import shutil
 import socket
@@ -30,12 +31,13 @@ import tempfile
 import time
 from collections import deque
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import IO, TYPE_CHECKING, Any
 from weakref import WeakKeyDictionary
 
 import pytest
 import requests
 
+from ._window import wait_clear_of_utc_midnight
 from .ha_client import HAClient, HAEventStream
 
 _log = logging.getLogger("e2e.timing")
@@ -280,7 +282,13 @@ class SimulatorHandle:
 # ---------------------------------------------------------------------------
 # Host-port allocation (C-043)
 #
-# Asking the OS for a free port (bind port 0, read it, release it) is
+# The port must be outside the kernel's ephemeral range.  Inside it (which
+# is what binding port 0 returns) any outgoing connection on the host can
+# be given the port between our probe and ``podman run -p``, and holds it
+# for a further 60 s in TIME_WAIT; podman then exits with "Address already
+# in use".
+#
+# Asking the OS whether a port is free (bind it, release it) is
 # necessary but not sufficient: ``podman run -p`` binds the port seconds
 # after the probe socket closed, and in that window a *concurrent* pytest
 # run's probe is free to be handed the very same port.  Measured on a
@@ -326,11 +334,24 @@ def _pid_is_alive(pid: int) -> bool:
     return True
 
 
-def _probe_free_port() -> int:
-    """Ask the kernel for a port that is free *right now*."""
+def _fixed_port_range() -> range:
+    """Unprivileged ports the kernel never gives to outgoing connections."""
+    try:
+        low = int(Path("/proc/sys/net/ipv4/ip_local_port_range").read_text().split()[0])
+    except OSError:
+        low = 32768  # the lowest default of the systems without that file
+    return range(10000, low)
+
+
+def _probe_free_port() -> int | None:
+    """Pick a port at random; ``None`` if it is not free *right now*."""
+    port = random.choice(_fixed_port_range())
     with socket.socket() as s:
-        s.bind(("", 0))
-        return int(s.getsockname()[1])
+        try:
+            s.bind(("", port))
+        except OSError:
+            return None
+    return port
 
 
 def _claim_owner(port: int) -> int | None:
@@ -404,7 +425,7 @@ def allocate_free_port(*, attempts: int = 128) -> int:
             _PORT_CLAIMS_REAPED = True
         for _ in range(attempts):
             port = _probe_free_port()
-            if claim_port(port):
+            if port is not None and claim_port(port):
                 return port
     raise RuntimeError(
         f"Could not allocate an unclaimed free host port in {attempts} "
@@ -1069,6 +1090,37 @@ def _stop_container(name: str) -> None:
         )
 
 
+def wait_for_container(
+    ha: HAClient,
+    proc: subprocess.Popen[bytes],
+    output: IO[bytes],
+    *,
+    timeout_s: float = 120,
+) -> None:
+    """Wait for HA to answer, or say why it cannot.
+
+    *proc* is the attached ``podman run`` and *output* the file it writes
+    to.  If it exits there is nothing left to wait for, and its output
+    holds the reason (a port in use, a missing image).
+    """
+
+    def tail() -> str:
+        size = output.seek(0, os.SEEK_END)
+        output.seek(max(0, size - 3000))
+        return output.read().decode(errors="replace")
+
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        if ha.is_ready():
+            return
+        if proc.poll() is not None:
+            raise RuntimeError(
+                f"HA container exited with code {proc.returncode}:\n{tail()}"
+            )
+        time.sleep(2)
+    raise TimeoutError(f"HA did not become ready within {timeout_s}s:\n{tail()}")
+
+
 def _kill_process(proc: subprocess.Popen[bytes]) -> None:
     """Terminate a subprocess, escalating to kill."""
     with contextlib.suppress(Exception):
@@ -1111,6 +1163,17 @@ def _stale_containers_reclaimed() -> None:
     ``container_is_reclaimable``), so a concurrent run is untouched.
     """
     reclaim_stale_containers()
+
+
+@pytest.fixture(autouse=True)
+def _clear_of_utc_midnight() -> None:
+    """Wait out UTC midnight before the simulator is set up.
+
+    Autouse fixtures run before the function-scoped simulator and HA
+    fixtures, so a test never configures the simulator and then sleeps
+    in ``tight_window`` while the simulated battery drains.
+    """
+    wait_clear_of_utc_midnight()
 
 
 @pytest.fixture
@@ -1226,12 +1289,13 @@ def ha_e2e(
         for d in dirs:
             os.chmod(os.path.join(root, d), 0o777)
 
-    # stdout/stderr → DEVNULL to avoid pipe-buffer deadlock.
+    # stdout/stderr → a file, not a pipe, to avoid pipe-buffer deadlock.
     # The default Linux pipe buffer is 64 KiB.  Under CI load (12 xdist
-    # workers), HA's startup logs can fill the buffer before wait_ready()
+    # workers), HA's startup logs can fill the buffer before the wait below
     # succeeds, blocking the container process and preventing HA from
-    # ever listening on its HTTP port.  Container logs are captured via
-    # "podman logs" in teardown and error paths, so PIPE is unnecessary.
+    # ever listening on its HTTP port.  The file is what explains a
+    # container that never started, which "podman logs" cannot.
+    output = tempfile.TemporaryFile()  # noqa: SIM115 - closed with the test
     proc = subprocess.Popen(
         [
             "podman",
@@ -1251,13 +1315,13 @@ def ha_e2e(
             f"FOXESS_SIMULATOR_URL=http://host.containers.internal:{sim_port}",
             CONTAINER_IMAGE,
         ],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        stdout=output,
+        stderr=output,
     )
 
     try:
         ha = HAClient(f"http://localhost:{ha_port}", E2E_TOKEN)
-        ha.wait_ready(timeout_s=120)
+        wait_for_container(ha, proc, output)
 
         deadline = time.monotonic() + 120
         while time.monotonic() < deadline:
@@ -1288,6 +1352,7 @@ def ha_e2e(
     except BaseException:
         _stop_container(name)
         _kill_process(proc)
+        output.close()
         shutil.rmtree(tmpdir, ignore_errors=True)
         raise
 
@@ -1306,6 +1371,7 @@ def ha_e2e(
         _log.debug("Failed to capture container logs: %s", exc)
     _stop_container(name)
     _kill_process(proc)
+    output.close()
     shutil.rmtree(tmpdir, ignore_errors=True)
 
 

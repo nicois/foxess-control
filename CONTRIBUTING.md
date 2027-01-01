@@ -14,6 +14,8 @@ pip install -e '.[dev]'
 pre-commit install
 ```
 
+Use Python 3.13, as CI does. On 3.15 the mypy hook environment fails to build, semgrep segfaults and the E2E simulator does not start. If your system Python is newer, create `.venv` with 3.13, run `.venv/bin/python -m pre_commit install`, and put `.venv/bin` first on `PATH` for E2E.
+
 ## Running Tests
 
 ```bash
@@ -67,7 +69,8 @@ The simulator (`simulator/`) is a standalone aiohttp server that emulates the Fo
 | `/op/v0/plant/list` | Plants on the account |
 | `/op/v0/plant/detail` | One plant and its inverter modules |
 | `/dew/v0/wsmaitian` | WebSocket real-time stream |
-| `/c/v0/user/login` | Web portal auth |
+| `/basic/v0/user/login` | Web portal auth (v1 login) |
+| `/foxess/biz/auth/login` | Web portal auth (v2 login) |
 | `/sim/set` | Backchannel: set inverter state |
 | `/sim/fault` | Backchannel: inject faults |
 | `/sim/clear_fault` | Backchannel: clear injected faults |

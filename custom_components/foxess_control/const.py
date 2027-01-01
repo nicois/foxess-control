@@ -130,6 +130,13 @@ DEFAULT_LOCAL_URL = "http://foxess.local:18080"
 DEFAULT_LOCAL_POLLING_INTERVAL = 60
 CONF_WEB_USERNAME = "web_username"
 CONF_WEB_PASSWORD = "web_password"
+# Which web portal login the account uses.  "auto" tries the v1 login first
+# and the v2 login only when v1 does not know the account; "v1" / "v2" pin
+# one.  Values match foxess.web_session.WEB_LOGIN_VERSIONS.
+CONF_WEB_LOGIN_VERSION = "web_login_version"
+WEB_LOGIN_VERSION_AUTO = "auto"
+WEB_LOGIN_VERSION_OPTIONS = ("auto", "v1", "v2")
+DEFAULT_WEB_LOGIN_VERSION = WEB_LOGIN_VERSION_AUTO
 CONF_WS_ALL_SESSIONS = "ws_all_sessions"  # legacy boolean; kept for migration
 
 CONF_WS_MODE = "ws_mode"

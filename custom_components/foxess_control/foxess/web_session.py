@@ -55,6 +55,15 @@ class FoxESSWebAuthError(Exception):
     """Web portal authentication failed."""
 
 
+class _UnknownAccountError(FoxESSWebAuthError):
+    """This login does not know the account, so the other one might."""
+
+
+# Values of the ``login_version`` parameter.  FoxESS has two web logins, and
+# some accounts are unknown to the v1 login (errno 41030).
+WEB_LOGIN_VERSIONS = ("auto", "v1", "v2")
+
+
 @contextlib.contextmanager
 def url_secrets_scrubbed() -> Iterator[None]:
     """Remove the query string from an HTTP error raised inside the block.
@@ -80,10 +89,20 @@ class FoxESSWebSession:
 
     *password_md5* must be the MD5 hex digest of the user's password
     (use :func:`ensure_password_hash` to convert raw passwords).
+
+    *login_version* selects the login endpoint: ``"v1"``, ``"v2"``, or
+    ``"auto"`` (v1, then v2 if v1 does not know the account).  An
+    unrecognised value means ``"auto"``.
     """
 
     BASE_URL = "https://www.foxesscloud.com"
     LOGIN_PATH = "/basic/v0/user/login"
+    LOGIN_PATH_V2 = "/foxess/biz/auth/login"
+    # Sent by the v2 site on every request.
+    V2_HEADERS = {
+        "X-Auth-Platform": "FOX_CLOUD_WEB_2_0",
+        "application": "FOX_CLOUD_WEB_2_0",
+    }
     TOKEN_TTL = 3600 * 12  # refresh proactively every 12 hours
     TIMEZONE = "Australia/Melbourne"
     LANG = "en"
@@ -94,7 +113,13 @@ class FoxESSWebSession:
         password_md5: str,
         base_url: str | None = None,
         session: aiohttp.ClientSession | None = None,
+        login_version: str = "auto",
     ) -> None:
+        self._login_versions = (
+            (login_version,) if login_version in ("v1", "v2") else ("v1", "v2")
+        )
+        # The login in use: the one being tried, then the one that worked.
+        self._login_version = self._login_versions[0]
         self._username = username
         self._password_md5 = password_md5
         if base_url is not None:
@@ -125,7 +150,7 @@ class FoxESSWebSession:
         token = self._token or ""
         sig = generate_signature(path, token, self.LANG, ts_ms)
         now = datetime.now(tz=UTC).strftime("%Y-%m-%d %H:%M:%S")
-        return {
+        headers = {
             "User-Agent": "Mozilla/5.0",
             "Accept": "application/json, text/plain, */*",
             "Content-Type": "application/json",
@@ -137,6 +162,9 @@ class FoxESSWebSession:
             "dt": f"{self.TIMEZONE}@{ts_ms}@{now}",
             "platform": "web",
         }
+        if self._login_version == "v2":
+            headers.update(self.V2_HEADERS)
+        return headers
 
     async def _async_make_headers(self, path: str) -> dict[str, str]:
         """Build headers off the event loop (executor-wrapped)."""
@@ -144,16 +172,42 @@ class FoxESSWebSession:
         return await loop.run_in_executor(None, self._make_headers, path)
 
     async def async_login(self) -> str:
-        """Authenticate with the web portal and return a session token."""
+        """Authenticate with the web portal and return a session token.
+
+        In ``auto``, starts with the login that last worked (v1 on a new
+        session) and tries the other only if the account is unknown there.
+        A wrong password or a connection problem is reported straight away.
+        """
+        # A stable sort: the login in use first, the other after it.
+        order = sorted(self._login_versions, key=lambda v: v != self._login_version)
+        unknown: list[str] = []
+        for version in order:
+            self._login_version = version
+            try:
+                return await self._async_login_with(version)
+            except _UnknownAccountError as exc:
+                _LOGGER.debug("FoxESS %s web login: %s", version, exc)
+                unknown.append(f"{version}: {exc}")
+        self._login_version = order[0]
+        raise FoxESSWebAuthError("; ".join(unknown))
+
+    async def _async_login_with(self, version: str) -> str:
+        """Log in through one login endpoint (``"v1"`` or ``"v2"``)."""
         session = self._get_session()
-        url = f"{self.BASE_URL}{self.LOGIN_PATH}"
-        headers = await self._async_make_headers(self.LOGIN_PATH)
-        body = {
-            "user": self._username,
-            "password": self._password_md5,
-            "type": 1,
-            "verification": 1,
-        }
+        body: dict[str, Any]
+        if version == "v2":
+            path = self.LOGIN_PATH_V2
+            body = {"account": self._username, "password": self._password_md5}
+        else:
+            path = self.LOGIN_PATH
+            body = {
+                "user": self._username,
+                "password": self._password_md5,
+                "type": 1,
+                "verification": 1,
+            }
+        url = f"{self.BASE_URL}{path}"
+        headers = await self._async_make_headers(path)
         try:
             async with session.post(
                 url,
@@ -161,6 +215,8 @@ class FoxESSWebSession:
                 headers=headers,
                 timeout=aiohttp.ClientTimeout(total=30),
             ) as resp:
+                if resp.status == 404:
+                    raise _UnknownAccountError("Web login endpoint not found")
                 resp.raise_for_status()
                 data: dict[str, Any] = await resp.json()
         except (aiohttp.ClientError, TimeoutError) as exc:
@@ -168,7 +224,12 @@ class FoxESSWebSession:
 
         errno = data.get("errno", -1)
         if errno != 0:
-            raise FoxESSWebAuthError(
+            error = (
+                _UnknownAccountError
+                if errno == self._UNKNOWN_ACCOUNT_ERRNO
+                else FoxESSWebAuthError
+            )
+            raise error(
                 f"Web login rejected: errno={errno}, msg={data.get('msg', '?')}"
             )
 
@@ -178,7 +239,7 @@ class FoxESSWebSession:
 
         self._token = token
         self._last_login = time.monotonic()
-        _LOGGER.debug("FoxESS web login successful")
+        _LOGGER.debug("FoxESS %s web login successful", version)
         return token  # type: ignore[no-any-return]
 
     async def async_ensure_token(self) -> str:
@@ -361,7 +422,9 @@ class FoxESSWebSession:
         except (ValueError, TypeError):
             return None
 
-    _AUTH_ERRNOS = {41808, 41809}
+    # 41819 is what the v2 site treats as an expired session.
+    _AUTH_ERRNOS = {41808, 41809, 41819}
+    _UNKNOWN_ACCOUNT_ERRNO = 41030
 
     async def async_get(self, path: str, params: dict[str, str] | None = None) -> Any:
         """Perform an authenticated GET request to the web portal API."""

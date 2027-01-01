@@ -23,7 +23,7 @@ from .foxess.schedule_ledger import group_key
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
-    from .foxess.inverter import Inverter
+    from .local_backend import ControlBackend
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -44,7 +44,9 @@ def ownership_store(hass: HomeAssistant, serial: str) -> Store[dict[str, Any]]:
 
 
 async def async_setup_ownership(
-    hass: HomeAssistant, inverter: Inverter, session_store: Store[dict[str, Any]]
+    hass: HomeAssistant,
+    inverter: ControlBackend,
+    session_store: Store[dict[str, Any]],
 ) -> None:
     """Restore the ledger and keep it saved.  Call before any schedule read.
 
@@ -76,7 +78,9 @@ async def async_setup_ownership(
 
 
 async def _adopt_session_groups(
-    hass: HomeAssistant, inverter: Inverter, sessions: dict[str, Any]
+    hass: HomeAssistant,
+    inverter: ControlBackend,
+    sessions: dict[str, Any],
 ) -> None:
     """Claim the groups of sessions started by a version without a ledger.
 

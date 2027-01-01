@@ -17,6 +17,7 @@ from homeassistant.config_entries import (
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
     SelectOptionDict,
@@ -44,7 +45,6 @@ from .const import (
     CONF_FEEDIN_ENERGY_ENTITY,
     CONF_FEEDIN_POWER_ENTITY,
     CONF_GRID_CONSUMPTION_POWER_ENTITY,
-    CONF_INVERTER_POWER,
     CONF_LOADS_POWER_ENTITY,
     CONF_LOCAL_TOKEN,
     CONF_LOCAL_URL,
@@ -53,6 +53,7 @@ from .const import (
     CONF_SCHEDULE_API_VERSION,
     CONF_SCHEDULER_HANDBACK,
     CONF_SOC_ENTITY,
+    CONF_WEB_LOGIN_VERSION,
     CONF_WEB_PASSWORD,
     CONF_WEB_USERNAME,
     CONF_WORK_MODE_ENTITY,
@@ -61,8 +62,10 @@ from .const import (
     DEFAULT_LOCAL_URL,
     DEFAULT_SCHEDULE_API_VERSION,
     DEFAULT_SCHEDULER_HANDBACK,
+    DEFAULT_WEB_LOGIN_VERSION,
     DOMAIN,
     SCHEDULE_API_VERSION_OPTIONS,
+    WEB_LOGIN_VERSION_OPTIONS,
     WS_MODE_ALWAYS,
     WS_MODE_AUTO,
     WS_MODE_SMART_SESSIONS,
@@ -148,36 +151,49 @@ def _entity_belongs_to_serial(hass: HomeAssistant, entity: Any, serial: str) -> 
     return wanted in " ".join(parts).upper()
 
 
+def _suggest_foxess_modbus_entities(
+    hass: HomeAssistant, entry: ConfigEntry
+) -> dict[str, str]:
+    """Suggest foxess_modbus entities for an existing config entry.
+
+    Entities matching the serial take priority. If none match, suggest the
+    only inverter when there is one; with several, leave the choice to the user.
+    """
+    serial = _configured_serial(entry)
+    if serial:
+        matched = detect_entities(
+            hass,
+            "foxess_modbus",
+            _MODBUS_NAME_MAP,
+            lambda entity: _entity_belongs_to_serial(hass, entity, serial),
+        )
+        if matched:
+            return matched
+
+    # One foxess_modbus config entry can contain several inverters, each
+    # registered as its own device.
+    registry = er.async_get(hass)
+    inverters: set[tuple[str, str]] = set()
+    for modbus_entry in hass.config_entries.async_entries("foxess_modbus"):
+        for entity in er.async_entries_for_config_entry(
+            registry, modbus_entry.entry_id
+        ):
+            device_id = getattr(entity, "device_id", None)
+            if isinstance(device_id, str) and device_id:
+                inverters.add(("device", device_id))
+            else:
+                inverters.add(("entry", modbus_entry.entry_id))
+
+    if len(inverters) <= 1:
+        return detect_entities(hass, "foxess_modbus", _MODBUS_NAME_MAP)
+    return {}
+
+
 def _detect_foxess_modbus_entities(
     hass: HomeAssistant,
-    serial: str | None = None,
 ) -> dict[str, str]:
-    """Auto-detect foxess_modbus entities for this inverter.
-
-    With no serial, every foxess_modbus entity is eligible (entity-mode
-    setup, where the user has not named a cloud serial). With a serial,
-    only entities for that inverter are returned.
-    """
-    if not serial or not serial.strip():
-        return detect_entities(hass, "foxess_modbus", _MODBUS_NAME_MAP)
-    wanted = serial.strip()
-
-    def _matches(entity: Any) -> bool:
-        return _entity_belongs_to_serial(hass, entity, wanted)
-
-    return detect_entities(hass, "foxess_modbus", _MODBUS_NAME_MAP, _matches)
-
-
-def _drop_blank_entities(data: dict[str, Any]) -> dict[str, Any]:
-    """Remove entity mappings that were cleared in the form."""
-    cleaned = dict(data)
-    for key in ENTITY_KEYS:
-        if key == CONF_INVERTER_POWER:
-            continue
-        value = cleaned.get(key)
-        if value is None or (isinstance(value, str) and not value.strip()):
-            cleaned.pop(key, None)
-    return cleaned
+    """Auto-detect foxess_modbus entities from the entity registry."""
+    return detect_entities(hass, "foxess_modbus", _MODBUS_NAME_MAP)
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -405,7 +421,7 @@ class FoxessControlConfigFlow(ConfigFlow, domain=DOMAIN):
             data_schema=vol.Schema(
                 {
                     vol.Required(CONF_LOCAL_URL, default=url): str,
-                    vol.Optional(CONF_LOCAL_TOKEN, default=""): str,
+                    vol.Required(CONF_LOCAL_TOKEN): str,
                 }
             ),
             errors=errors,
@@ -414,7 +430,13 @@ class FoxessControlConfigFlow(ConfigFlow, domain=DOMAIN):
     async def _check_gateway(
         self, url: str, token: str
     ) -> tuple[dict[str, Any], dict[str, str]]:
-        """Read ``GET /state`` from the gateway: ``(state, errors)``."""
+        """Read ``GET /state`` from the gateway: ``(state, errors)``.
+
+        A token is always needed: without one a gateway may refuse reads, and
+        it withholds the serial the entry is identified by.
+        """
+        if not token:
+            return {}, {CONF_LOCAL_TOKEN: "local_token_required"}
         client = FoxESSLocalClient(async_get_clientsession(self.hass), url, token)
         try:
             state = await client.get_state()
@@ -515,13 +537,14 @@ class FoxessControlConfigFlow(ConfigFlow, domain=DOMAIN):
         self,
         username: str,
         password_hash: str,
+        login_version: str = DEFAULT_WEB_LOGIN_VERSION,
     ) -> dict[str, str]:
         """Validate web login, plantId discovery, and WebSocket.
 
         Returns a dict of errors (empty on success).
         """
         errors: dict[str, str] = {}
-        session = FoxESSWebSession(username, password_hash)
+        session = FoxESSWebSession(username, password_hash, login_version=login_version)
         try:
             await session.async_login()
         except FoxESSWebAuthError as err:
@@ -571,6 +594,9 @@ class FoxessControlConfigFlow(ConfigFlow, domain=DOMAIN):
 
         The password is hashed (MD5) before storage.  If the user pastes
         an MD5 hex string directly, it is stored as-is.
+
+        The login version is stored with them: ``auto`` (default) finds
+        the login that knows the account, ``v1`` / ``v2`` pin one.
         """
         errors: dict[str, str] = {}
         is_reconfigure = self.source == "reconfigure"
@@ -579,6 +605,9 @@ class FoxessControlConfigFlow(ConfigFlow, domain=DOMAIN):
             username = user_input.get(CONF_WEB_USERNAME, "").strip()
             raw_password = user_input.get(CONF_WEB_PASSWORD, "").strip()
             password_hash = ""
+            login_version = user_input.get(
+                CONF_WEB_LOGIN_VERSION, DEFAULT_WEB_LOGIN_VERSION
+            )
 
             if username and raw_password:
                 password_hash = ensure_password_hash(raw_password)
@@ -590,17 +619,21 @@ class FoxessControlConfigFlow(ConfigFlow, domain=DOMAIN):
                     password_hash[-4:],
                     self.source,
                 )
-                errors = await self._validate_web_credentials(username, password_hash)
+                errors = await self._validate_web_credentials(
+                    username, password_hash, login_version
+                )
 
             if not errors:
                 full_data = {**self._api_data}
                 if username and raw_password:
                     full_data[CONF_WEB_USERNAME] = username
                     full_data[CONF_WEB_PASSWORD] = password_hash
+                    full_data[CONF_WEB_LOGIN_VERSION] = login_version
                 else:
                     # Blank fields clear web credentials
                     full_data.pop(CONF_WEB_USERNAME, None)
                     full_data.pop(CONF_WEB_PASSWORD, None)
+                    full_data.pop(CONF_WEB_LOGIN_VERSION, None)
 
                 if is_reconfigure:
                     return self.async_update_reload_and_abort(
@@ -612,13 +645,27 @@ class FoxessControlConfigFlow(ConfigFlow, domain=DOMAIN):
                     data=full_data,
                 )
 
-        current_username = self._api_data.get(CONF_WEB_USERNAME, "")
+        # After a failed attempt, show what was just entered.
+        shown = {**self._api_data, **(user_input or {})}
+        current_username = shown.get(CONF_WEB_USERNAME, "")
+        current_version = shown.get(CONF_WEB_LOGIN_VERSION, DEFAULT_WEB_LOGIN_VERSION)
+        if current_version not in WEB_LOGIN_VERSION_OPTIONS:
+            current_version = DEFAULT_WEB_LOGIN_VERSION
         return self.async_show_form(
             step_id="web_credentials",
             data_schema=vol.Schema(
                 {
                     vol.Optional(CONF_WEB_USERNAME, default=current_username): str,
                     vol.Optional(CONF_WEB_PASSWORD, default=""): str,
+                    vol.Optional(
+                        CONF_WEB_LOGIN_VERSION, default=current_version
+                    ): SelectSelector(
+                        SelectSelectorConfig(
+                            options=list(WEB_LOGIN_VERSION_OPTIONS),
+                            mode=SelectSelectorMode.DROPDOWN,
+                            translation_key=CONF_WEB_LOGIN_VERSION,
+                        )
+                    ),
                 }
             ),
             errors=errors,
@@ -738,9 +785,9 @@ class FoxessControlConfigFlow(ConfigFlow, domain=DOMAIN):
                 {
                     vol.Required(CONF_LOCAL_URL, default=url): str,
                     # suggested_value, not default: a default is re-applied
-                    # when the field is cleared, so the token could never be
-                    # removed.
-                    vol.Optional(
+                    # when the field is cleared, so clearing it would silently
+                    # keep the old token.
+                    vol.Required(
                         CONF_LOCAL_TOKEN, description={"suggested_value": token}
                     ): TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD)),
                 }
@@ -884,29 +931,11 @@ class FoxessControlOptionsFlow(OptionsFlow):
     ) -> ConfigFlowResult:
         """Configure foxess_modbus entity mappings."""
         if user_input is not None:
-            return self.async_create_entry(
-                data={**self._init_data, **_drop_blank_entities(user_input)}
-            )
+            return self.async_create_entry(data={**self._init_data, **user_input})
 
-        serial = _configured_serial(self._config_entry)
-        detected = _detect_foxess_modbus_entities(self.hass, serial)
-        already_entity = bool(self._config_entry.options.get(CONF_WORK_MODE_ENTITY))
-        # Another site's foxess_modbus (or one we cannot tie to this serial)
-        # must not block a cloud setup. Skip the mapping step and stay on
-        # the cloud API. An entry that is already in entity mode still shows
-        # the form so those mappings can be edited or cleared.
-        if serial and not detected and not already_entity:
-            data = dict(self._init_data)
-            for key in ENTITY_KEYS:
-                data.pop(key, None)
-            _LOGGER.info(
-                "No foxess_modbus entity matches inverter serial %s; "
-                "keeping the cloud API and skipping entity mapping",
-                serial,
-            )
-            return self.async_create_entry(data=data)
-
+        detected = _suggest_foxess_modbus_entities(self.hass, self._config_entry)
         schema = entity_mapping_schema(self._config_entry, detected)
+
         return self.async_show_form(
             step_id="modbus",
             data_schema=schema,

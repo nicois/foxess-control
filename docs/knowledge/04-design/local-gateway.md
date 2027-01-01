@@ -2,7 +2,7 @@
 project: FoxESS Control
 level: 4
 feature: Local gateway backend (foxess-local)
-last_verified: 2026-11-19
+last_verified: 2026-12-30
 traces_up: [../02-constraints.md, ../03-architecture.md]
 traces_down: [../05-coverage.md, ../06-tests.md]
 ---
@@ -49,6 +49,7 @@ timestamp, never "now".
 ## Design Decisions
 
 ### D-064: Local backend via the foxess-local gateway, read-only first
+**Superseded in part by D-075**, which added control.
 **Decision**: A third connection mode (`entry.data.backend = "local"`,
 plus `local_url` / `local_token`), chosen from the config-flow menu next
 to Cloud and Entity. Phase 1 is **read-only**. Setup builds
@@ -72,11 +73,9 @@ pre-fills `battery_capacity_kwh`, which discharge pacing needs.
 **Priority served**: P-005 (operational transparency): a local, rate-limit-free
 data source. Trades against: P-001/P-002/P-003 are not served by the
 local backend until phase 2; it refuses rather than degrades.
-**Open for phase 2**: pacing against `write_budget` (smart discharge can
-otherwise exhaust the schedule budget, after which a 429 counts as an
-adapter error toward C-024's circuit breaker). The last writes must be
-kept for P-001/P-002 safety actions. Also: re-baselining a session's
-feed-in start on a `counter-reset` system event.
+**Open for phase 2**: resolved by D-075 and D-076. A counter reset is
+recognised in the discharge listener by the counter going backwards, so
+the gateway's `counter-reset` event is not needed.
 
 ### D-065: Always-on event stream, liveness from the gateway plus a heartbeat
 **Decision**: `FoxESSLocalCoordinator.async_run_stream` runs for the life
@@ -113,8 +112,8 @@ backend's settings stay in `entry.data` (only `backend` decides which one
 is used), so switching back is one form with the stored key pre-filled. The
 switch is refused when the gateway's inverter serial differs from the
 entry's unique id (`wrong_inverter`), and while a smart session is running
-(`session_active`). Setup on a backend without an inverter discards any
-persisted sessions instead of recovering them. Entity-mode entries keep the
+(`session_active`). A persisted session without its group on the inverter is
+discarded, as on any restart. Entity-mode entries keep the
 previous reconfigure behaviour.
 **Context**: Entity unique ids are `{entry_id}_{suffix}`. Deleting an entry
 deletes its entity registry rows, so a delete-and-re-add switch lost every
@@ -129,3 +128,60 @@ entry at another inverter would graft one inverter's history onto
 another's entities, so the serial must match.
 **Priority served**: P-005 (C-020: the switch and its refusals are explained
 in the UI), P-002/P-001 via C-025 (no orphaned session overrides).
+
+### D-075: Control through conditional whole-table writes
+**Decision**: Sessions and actions write the schedule table with
+`PUT /schedule`. `LocalScheduleBackend` (`local_backend.py`) takes the place
+of the cloud `Inverter` in the entry data. Each change is a function of the
+table the inverter holds now: read, change, write with the `revision` that
+came with the read, and start over (3 attempts) on `409 schedule_changed` or
+when no read-back arrived. `FoxESSLocalAdapter` does this on every write of a
+session instead of rewriting the groups the session began with.
+- **Groups that are not ours keep their slot and go back as read.** The
+  gateway's import / export limit, solar flag and after-cut-off action belong
+  to the slot, and a field left out keeps the old value, so a new group
+  states them (`foxess/local_schedule.py`).
+- **Self Use groups and the all-day group stay.** The cloud merge drops Self
+  Use groups; here that would delete the owner's default and its min SoC. A
+  window inside one takes a lower slot, which the inverter runs first.
+- **An override always comes off.** Removal touches only groups we wrote, so
+  C-018's refusal applies to placing a group and to `clear_overrides`, not to
+  the end of a session (P-001 before C-018's caution).
+- **The scheduler switch.** Placing a group turns it on. If it was off
+  before, removing our last group turns it off again (remembered in the
+  ledger), because left on it would run groups the owner had disabled.
+- **Claims use the group as written.** Next to another window ours is a
+  minute shorter than asked: the gateway refuses windows that share a minute.
+- **Every inverter is offered control.** The gateway decides per model;
+  refusals become repairs (`local_*`), and end a running session at once
+  (`ControlRefusedError`), without replay.
+**Context**: The cloud path posts a merged list and hopes nobody else wrote
+in between. The gateway (v0.12.0-rc.3) can refuse a write made from an old
+copy, and reports the inverter's confirmed table.
+**Alternatives**: the gateway's schedule override. Rejected for now: it has
+no start time, holds one window per token, and would give the backends
+different session models.
+**Differences from the cloud**: no Min SoC outside a schedule group, so the
+Min SoC capture (#4, #16) is skipped and the handback restores none.
+**Priority served**: P-001/P-002 (a teardown cannot be lost to an old copy),
+P-003. Trades against: P-004, through D-076's coarser pacing.
+
+### D-076: Pacing within a write budget, with a reserve
+**Decision**: `InverterAdapter.write_budget()` tells the listeners how many
+writes are left (`None`: not rationed). Power adjustments stop at
+`WRITE_RESERVE` (2). Starting a session, and raising discharge power that is
+below the C-001 floor, may go to `WRITE_RESERVE_TEARDOWN` (1), so a write is
+always left to end the session with. Suspending and ending are never held
+back. While paused, `last_power_w` stays what the inverter really has, and
+the session shows `*_pacing_paused` and `*_pacing_paused_until` (C-026).
+`WriteBudgetExhaustedError` is not an adapter error for C-024: the inverter is
+healthy and holds its last command.
+
+The local adapter also skips writes that change nothing that matters. The
+C-027 horizon moves every minute, which would spend the whole budget by
+itself. The group's end is rewritten only with a new power, when it is more
+than 5 minutes later than the safe horizon (which has a 1.5 times margin), or
+when under 10 minutes of it are left.
+**Context**: The default budget is 10 writes, then one per 6 minutes. A
+discharge ticks every minute.
+**Priority served**: P-001/P-002 over P-004.

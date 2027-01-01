@@ -58,13 +58,16 @@ brands would have their own equivalent package (e.g., `huawei/`,
 **Path**: `custom_components/foxess_control/foxess/local_client.py`
 **Responsibility**: HTTP + Server-Sent Events client for a foxess-local
 gateway (`/api/v1`), RFC 7807 problems as `LocalGatewayError` (stable
-`code`), and the pure `map_state` / `map_snapshot_event` translation of
+`code`; subclasses say whether to retry, wait for budget or give up),
+conditional schedule writes (`put_schedule`), and the pure `map_state` / `map_snapshot_event` translation of
 gateway payloads (signed watts) into the cloud-shaped coordinator data.
 Paired with `FoxESSLocalCoordinator` in `coordinator.py` (`/state` poll
-plus the always-on event stream). Read-only in its first phase: there is
-no `Inverter` for a local entry and control services refuse. See
-`04-design/local-gateway.md` (D-064, D-065, D-066) and the simulator's gateway
-routes in `simulator/local_gateway.py`.
+plus the always-on event stream). Control goes through
+`local_backend.py`: `LocalScheduleBackend` stands in for the cloud
+`Inverter`, and `FoxESSLocalAdapter` (`foxess_adapter.py`) drives it from the
+listeners. See `04-design/local-gateway.md` (D-064 … D-066, D-075, D-076) and the simulator's gateway
+routes in `simulator/local_gateway.py`. `foxess/local_schedule.py` maps
+cloud schedule groups to the gateway's 8-slot table and back.
 **Why separate**: Like `foxess/` generally: brand-specific transport
 (C-021). It shares nothing with the cloud client except the coordinator
 data shape.

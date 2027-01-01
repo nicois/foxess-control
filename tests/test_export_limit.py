@@ -289,6 +289,7 @@ async def _start_discharge_session_with_spy(
     spy.set_export_limit_w = AsyncMock()
     spy.get_export_limit_w = AsyncMock(return_value=None)
     spy.get_max_power_w = MagicMock(return_value=inv.max_power_w)
+    spy.write_budget = MagicMock(return_value=None)
     spy.set_groups = MagicMock()
 
     _register_services(hass)

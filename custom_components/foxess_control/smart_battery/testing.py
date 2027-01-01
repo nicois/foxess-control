@@ -37,6 +37,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
+    from .adapter import WriteBudget
     from .types import WorkMode
 
 
@@ -82,6 +83,9 @@ class FakeAdapter:
 
     max_power_w: int = 10000
     export_limit_w: int | None = None
+    budget: WriteBudget | None = None
+    # Raised by the next apply_mode calls, one each, before recording them.
+    apply_mode_errors: list[Exception] = field(default_factory=list)
 
     apply_mode_calls: list[ApplyModeCall] = field(default_factory=list)
     remove_override_calls: list[RemoveOverrideCall] = field(default_factory=list)
@@ -103,6 +107,8 @@ class FakeAdapter:
         power_w: int | None = None,
         fd_soc: int = 11,
     ) -> None:
+        if self.apply_mode_errors:
+            raise self.apply_mode_errors.pop(0)
         self.apply_mode_calls.append(
             ApplyModeCall(mode=mode, power_w=power_w, fd_soc=fd_soc)
         )
@@ -116,6 +122,9 @@ class FakeAdapter:
 
     def get_max_power_w(self) -> int:
         return self.max_power_w
+
+    def write_budget(self) -> WriteBudget | None:
+        return self.budget
 
     async def set_export_limit_w(
         self,

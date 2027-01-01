@@ -356,12 +356,16 @@
         "description": "Provide your FoxESS Cloud web login for ~5-second real-time data during forced discharge. This reduces the risk of accidental grid import from load spikes. Leave blank to use standard 5-minute polling. You may enter your password or its MD5 hash.",
         "data": {
           "web_username": "Web Username",
-          "web_password": "Web Password (or MD5 hash)"
+          "web_password": "Web Password (or MD5 hash)",
+          "web_login_version": "Logowanie WWW"
+        },
+        "data_description": {
+          "web_login_version": "Automatycznie (zalecane): najpierw pierwotne logowanie, a potem v2, jeśli FoxESS nie zna tam nazwy użytkownika. Wybierz v1 lub v2, aby zawsze używać tego samego."
         }
       },
       "local": {
         "title": "FoxESS Control — brama lokalna",
-        "description": "Połącz się z bramą foxess-local w swojej sieci. Pozostaw token pusty, jeśli brama zezwala na publiczny dostęp tylko do odczytu. Zalecany jest token z rolą standard, aby inteligentne ładowanie i rozładowanie mogły z niego korzystać, gdy sterowanie lokalne będzie dostępne.",
+        "description": "Połącz się z bramą foxess-local w swojej sieci. Utwórz token w interfejsie WWW bramy (More → Settings → Access tokens). Nadaj mu rolę standard: wymagają jej inteligentne ładowanie i rozładowanie oraz pozostałe akcje. Token read-only daje tylko czujniki.",
         "data": {
           "local_url": "Adres URL bramy",
           "local_token": "Token dostępu"
@@ -378,7 +382,7 @@
       },
       "reconfigure_local": {
         "title": "Bramka lokalna (foxess-local)",
-        "description": "Połącz ten falownik przez bramkę foxess-local w Twojej sieci. Encje, historia, pulpity i ustawienia zostają zachowane, podobnie jak dane logowania do chmury na potrzeby powrotu. Inteligentne ładowanie i rozładowanie nie są jeszcze dostępne z lokalnym backendem.",
+        "description": "Połącz ten falownik przez bramkę foxess-local w Twojej sieci. Encje, historia, pulpity i ustawienia zostają zachowane, podobnie jak dane logowania do chmury na potrzeby powrotu. Sterowanie wymaga tokena z rolą standard oraz foxess-local v0.12.0-rc.3 lub nowszego.",
         "data": {
           "local_url": "Adres URL bramki",
           "local_token": "Token dostępu"
@@ -405,6 +409,7 @@
       "ws_connect_failed": "Could not establish a WebSocket connection. Login succeeded but the real-time stream is unavailable.",
       "local_cannot_connect": "Nie można połączyć się z bramą foxess-local. Sprawdź adres URL i czy brama działa.",
       "local_invalid_auth": "Brama odrzuciła token. Sprawdź go oraz czy jego rola to co najmniej read-only.",
+      "local_token_required": "Wprowadź token dostępu. Utworzysz go w interfejsie WWW bramy (More → Settings → Access tokens).",
       "inverter_not_identified": "Brama nie rozpoznała jeszcze falownika. Poczekaj, aż brama pokaże falownik jako online, i spróbuj ponownie."
     }
   },
@@ -464,8 +469,17 @@
     "schedule_conflict": {
       "message": "Nowe okno {new_mode} koliduje z istniejącym nadpisaniem {existing_mode} ({time_range})."
     },
-    "local_control_unavailable": {
-      "message": "Sterowanie nie jest jeszcze dostępne przez bramę lokalną; ten backend udostępnia na razie tylko czujniki. Do inteligentnego ładowania, rozładowania i trybów wymuszonych użyj backendu FoxESS Cloud lub foxess_modbus."
+    "local_no_place": {
+      "message": "W harmonogramie falownika nie ma miejsca na to okno: {error}."
+    },
+    "local_control_refused": {
+      "message": "foxess-local odmówił sterowania falownikiem: {error}"
+    },
+    "local_write_budget": {
+      "message": "Limit zapisów foxess-local został wyczerpany. Następna zmiana będzie możliwa o {time}."
+    },
+    "local_gateway_error": {
+      "message": "foxess-local nie mógł wprowadzić zmiany: {error}"
     }
   },
   "issues": {
@@ -496,6 +510,38 @@
     "unowned_schedule_groups": {
       "title": "Grupy harmonogramu nieutworzone przez tę integrację",
       "description": "Harmonogram falownika zawiera poniższe grupy, których utworzenia ta wersja FoxESS Control nie ma w swoich zapisach:\n\n{groups}\n\nJeśli utworzono je w aplikacji FoxESS, pozostają bez zmian i można zignorować to powiadomienie.\n\nJeśli nie, mogą być pozostałością po wcześniejszej wersji. Powtarzają się codziennie, dopóki nie zostaną usunięte: usuń je w aplikacji FoxESS lub użyj akcji `clear_overrides`."
+    },
+    "local_gateway_too_old": {
+      "title": "foxess-local jest zbyt stary, aby sterować falownikiem",
+      "description": "{reason}\n\nCzujniki nadal działają. Zaktualizuj foxess-local i spróbuj ponownie."
+    },
+    "local_write_unsupported": {
+      "title": "foxess-local nie może sterować tym falownikiem",
+      "description": "foxess-local nie wie, jak zapisać to ustawienie w Twoim **{model}**:\n\n`{reason}`\n\nCzujniki nadal działają. Do sterowania użyj chmury FoxESS lub foxess_modbus."
+    },
+    "local_write_unverified": {
+      "title": "foxess-local nie był testowany do sterowania tym falownikiem",
+      "description": "foxess-local nie potwierdził zapisów harmonogramu w Twoim **{model}** z tym oprogramowaniem:\n\n`{reason}`\n\nInstalator może zezwolić na nietestowane zapisy w foxess-local. Czujniki działają w każdym przypadku."
+    },
+    "local_checks_failing": {
+      "title": "Własne kontrole foxess-local blokują zapis",
+      "description": "Według swoich kontroli foxess-local może błędnie odczytywać ten falownik, dlatego odrzuca każdy zapis:\n\n`{reason}`\n\nSprawdź stronę zgodności w interfejsie WWW foxess-local."
+    },
+    "local_token_role": {
+      "title": "Token dostępu nie pozwala sterować falownikiem",
+      "description": "foxess-local odrzucił zmianę z powodu tokena dostępu:\n\n`{reason}`\n\nUtwórz token z rolą **standard** w interfejsie WWW foxess-local (More → Settings → Access tokens), a następnie wprowadź go tutaj w **⋮ → Skonfiguruj ponownie → Brama lokalna**."
+    },
+    "local_power_refused": {
+      "title": "Falownik odrzucił zmianę harmonogramu",
+      "description": "Twój **{model}** odrzucił zmianę harmonogramu. foxess-local nie zna najwyższej mocy akceptowanej przez ten model, więc na podstawie nazwy przyjęto **{power} W**, co może być zbyt dużą wartością.\n\nJeśli to się powtórzy, ustaw niższą **moc falownika** w opcjach integracji."
+    },
+    "local_group_left": {
+      "title": "Nie udało się usunąć grupy harmonogramu",
+      "description": "FoxESS Control utworzył te grupy dla zakończonej sesji, ale foxess-local odmawia ich usunięcia:\n\n{groups}\n\nPowtarzają się codziennie, dopóki nie zostaną usunięte. Próba jest ponawiana co minutę; możesz je też usunąć w aplikacji FoxESS lub w foxess-local."
+    },
+    "local_token_missing": {
+      "title": "Brama lokalna wymaga tokena dostępu",
+      "description": "**{entry}** łączy się z foxess-local bez tokena dostępu. Nowe instalacje foxess-local już na to nie pozwalają, a numer seryjny falownika jest widoczny tylko z tokenem.\n\nOdczyt działa, dopóki brama zezwala na dostęp publiczny. Aby tak pozostało, utwórz w interfejsie WWW bramy token z rolą **standard** (More → Settings → Access tokens), a następnie wprowadź go tutaj w **⋮ → Skonfiguruj ponownie → Brama lokalna**."
     }
   },
   "selector": {
@@ -504,6 +550,13 @@
         "auto": "Automatycznie (v0, w razie potrzeby v1)",
         "v0": "v0",
         "v1": "v1"
+      }
+    },
+    "web_login_version": {
+      "options": {
+        "auto": "Automatycznie (v1, w razie potrzeby v2)",
+        "v1": "v1",
+        "v2": "v2"
       }
     }
   }

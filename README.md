@@ -76,6 +76,8 @@ The web portal API uses an obfuscated signature algorithm (shipped as a WebAssem
 
 > **Architecture note:** The WebAssembly signing uses `wasmtime`, which ships prebuilt wheels only for 64-bit x86_64 and arm64 (aarch64). On **32-bit ARM** (armv7/armhf) `wasmtime` cannot be installed, so the optional web-credentials / real-time WebSocket feature is unavailable there — but the integration itself loads and works normally on cloud-API polling. (`wasmtime` is only imported when web credentials are actually configured, so a missing wheel never blocks the integration from loading.)
 
+FoxESS has two web logins, and some accounts are only known to the newer (v2) one, which [foxesscloud.com/v2](https://www.foxesscloud.com/v2/login) uses. **Web Login** is set to **Automatic** by default: it tries the original (v1) login first, and the v2 login only if FoxESS does not know your username there. Choose **v1** or **v2** to always use the same one. Existing installs need no change.
+
 You can enter either your raw password or its MD5 hash. If you prefer not to type your password into the HA UI, generate the hash beforehand:
 
 ```bash
@@ -156,14 +158,28 @@ When entity mode is active:
 
 [foxess-local](https://github.com/nicois/foxess-local) is a gateway that owns your inverter's connection on your own network and serves a local API. With the **Local gateway** backend, FoxESS Control reads the inverter from the gateway instead of the FoxESS Cloud: no cloud account, no API rate limits, and live values about every 5 seconds over the gateway's event stream.
 
-> **Read-only for now.** In this release the local backend provides **sensors only**. The actions (`smart_charge`, `smart_discharge`, `force_charge`, `force_discharge`, `feedin`, `backup`, `clear_overrides`, `disable_scheduler`) refuse with an explanation. Local control is the next phase. Until then, use the cloud or entity-mode backend for control.
+> **Control is new and in beta.** The actions work through the gateway since 1.0.24-beta.3. So far they have been tested against a simulator, not on real inverters. Watch the first sessions.
+
+**Control needs:**
+
+- foxess-local **v0.12.0-rc.3** or later;
+- an access token with the **standard** role;
+- an inverter foxess-local can write to. It decides that per model and firmware. Only the KH10 is confirmed so far; on others an installer may have to allow untested writes in foxess-local. If the gateway refuses, the action fails and a repair says why.
+
+**How it differs from the cloud backend:**
+
+- **Your own schedule groups are never rewritten.** Every change is made to the schedule the inverter holds at that moment, and only if nobody changed it in between. Your groups go back exactly as they were, including limits the cloud API does not show.
+- **Writes are limited.** foxess-local allows 10 schedule changes in a row, then one every 6 minutes by default. Smart sessions therefore change power less often, and keep the last 2 writes to suspend and end the session safely. The card shows when power adjustments are paused and when they resume. For closer pacing, raise `writes.recharge_per_hour` in foxess-local.
+- **Keep schedule group 1 free.** The inverter runs the lowest-numbered group that covers the current time, so an action needs a free group before your all-day group.
+- **Min SoC on Grid** applies while an action or session is running. Outside it, the gateway has no such setting: your inverter's own schedule decides. `clear_overrides` and *Release the inverter when idle* do not change it.
+- **Maximum power** comes from the gateway if it knows your model, otherwise it is estimated from the model name. If the inverter refuses the power, set a lower **Inverter power** in the options.
 
 **Setup:** choose **Local gateway** in the initial setup, then enter:
 
 | Field | Description |
 |---|---|
 | Gateway URL | The gateway's address, e.g. `http://foxess.local:18080`. A trailing `/api/v1` is accepted. |
-| Access token | A token from the gateway's web UI (**More → Settings → Access tokens**). Leave blank if the gateway allows public read-only access. A **standard**-role token is recommended, so local control can use it when it arrives. Pasting the `Bearer …` form is fine. |
+| Access token | A token from the gateway's web UI (**More → Settings → Access tokens**). Required: new foxess-local installs refuse reads without one, and the inverter's serial number is only shown to a token. Give it the **standard** role: the actions need it. A read-only token gives sensors only. Pasting the `Bearer …` form is fine. |
 
 The integration checks the gateway by reading its live state. The inverter must be identified by the gateway (connected at least once), because its serial number becomes the entry's identity. The gateway's battery capacity pre-fills the **Battery Capacity** option.
 
@@ -435,12 +451,12 @@ The integration polls inverter data at a configurable interval and creates the f
 | `sensor.foxess_grid_current` | Grid current | A |
 | `sensor.foxess_grid_frequency` | Grid frequency | Hz |
 | `sensor.foxess_eps_power` | EPS / backup output power | kW |
-| `sensor.foxess_work_mode` | Current inverter work mode. Enum sensor — valid states (`SelfUse`, `ForceCharge`, `ForceDischarge`, `Backup`, `Feedin`) appear as a dropdown in HA's automation editor when used as a state trigger or condition. | — |
+| `sensor.foxess_work_mode` | Current inverter work mode. Enum sensor — valid states (`SelfUse`, `ForceCharge`, `ForceDischarge`, `Backup`, `Feedin`, `PeakShaving`) appear as a dropdown in HA's automation editor when used as a state trigger or condition. | — |
 | `sensor.foxess_data_freshness` | Current data source. Enum sensor — valid states (`ws`, `api`, `modbus`) appear as a dropdown in HA's automation editor. Also exposes `last_update` and `age_seconds` attributes. | — |
 
 The cumulative energy sensors use `SensorStateClass.TOTAL_INCREASING` and are compatible with Home Assistant's Energy Dashboard.
 
-These sensors update automatically and are always available (not dependent on an active smart operation). They are backed by Home Assistant's `DataUpdateCoordinator`, so all entities update atomically from a single poll. In cloud mode, the work mode sensor makes an additional API call per poll cycle to read the active schedule. In entity mode, work mode is read from the mapped select entity.
+These sensors update automatically and are always available (not dependent on an active smart operation). They are backed by Home Assistant's `DataUpdateCoordinator`, so all entities update atomically from a single poll. In cloud mode, the work mode sensor makes an additional API call per poll cycle to read the active schedule. Every 15 minutes, and after each schedule change it makes, it also checks whether Mode Scheduler is on; while it is off, the sensor shows the inverter's own work mode, so a change made in the FoxESS app can take up to 15 minutes plus one poll to appear. In entity mode, work mode is read from the mapped select entity.
 
 > **Note:** Diagnostic-only sensors (temperatures, voltages, currents, grid frequency, EPS, throughput) are categorised as `DIAGNOSTIC` so they don't clutter default dashboards. Rarely-used sensors (PV1-PV4, battery voltage/current, ambient/inverter temp, grid current/frequency, EPS, throughput) are disabled by default — enable them in Settings > Devices > Entities as needed.
 
@@ -903,6 +919,7 @@ wide overnight window can use 5 / 60.
 - Force charge/discharge actions write a time-windowed override to the inverter's scheduler via the FoxESS Cloud API. Outside scheduled windows, the inverter defaults to self-use mode.
 - Each action only replaces the override of the same mode **that this integration made**. Schedules you made in the FoxESS app are kept, as are overrides of other modes, even if their time window has already passed today — this allows standing daily schedules (e.g. a free-electricity charge window) to coexist with evening discharge overrides.
 - If the new window would overlap with one of those, the action aborts with an error to prevent conflicts.
+- At startup, override groups the integration has no record of writing are kept and listed in a Repairs notice.
 - When a smart action ends (SoC target reached, time window expired), it removes **only the group it made** from the schedule. For example, a smart discharge ending does not remove a standing `ForceCharge` window. If no groups remain after removal, the schedule reverts to self-use.
 - Smart sessions are persisted to Home Assistant's `.storage` directory. If HA restarts during an active session, it is automatically resumed if still within its time window, or cleaned up (schedule groups removed) if expired. Sessions from a previous day are discarded.
 - The API client throttles requests (minimum 5 seconds between calls) and retries with exponential backoff on rate limits.
@@ -926,6 +943,7 @@ Smart sessions are designed to survive transient failures:
 
 ## Known limitations
 
+- **One inverter**: actions control only the first configured inverter, and session state is shared between entries. Disable a second entry.
 - **Minimum SoC behaviour is unintuitive**: When the battery reaches the minimum SoC during force discharge or feed-in, the inverter's behaviour may not match expectations. Smart actions work around this by setting `fdSoc` to an extreme value (100% for charge, 11% for discharge) so the inverter never triggers its own threshold — HA monitors SoC and stops the action at the user's configured target. For plain `force_charge`/`force_discharge`, consider using an automation to cancel the override before the battery reaches the minimum SoC level.
 
 - **Schedule race condition** (cloud mode only): Force charge/discharge actions read the current schedule, modify it, then write it back. If the schedule is changed between the read and write (e.g. via the FoxESS app), those changes will be overwritten. Enable debug logging for `foxess_control` to see before/after state if schedules change unexpectedly. Entity mode does not have this issue.

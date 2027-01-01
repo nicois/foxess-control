@@ -30,7 +30,12 @@ exports that buffer as `recent_errors` plus an `environment` section
 battery-compound-id *status*, plant-id presence, inverter model/max
 power, data source). All output passes through `async_redact_data` with
 an extended `REDACT_KEYS` (`api_key`, `web_password`, `web_username`,
-`device_serial`, `token`, `batSn`, `battery_compound_id`).
+`device_serial`, `token`, `local_token`, `sn`, `batSn`,
+`battery_compound_id`, `plant_id`, `plantId`). Redaction is by key, so
+secrets inside a URL are removed at source: `url_secrets_scrubbed()`
+(`foxess/web_session.py`) drops the query string from a refused
+WebSocket handshake error, and recorded errors drop URL query strings
+(`tests/test_secret_redaction.py`).
 
 This is **distinct from** the listener's `_record_error`
 (`smart_battery/listeners.py`), which records a *session abort* to

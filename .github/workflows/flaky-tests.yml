@@ -53,9 +53,10 @@ jobs:
     # for the panel-load recovery tests.
     #
     # 50 gave headroom over the observed 30 min ceiling without hiding a
-    # genuine hang.  65 adds room for _tight_window's sleep into the next
-    # UTC day (up to 28 min) when a run reaches it shortly before midnight.
-    timeout-minutes: 65
+    # genuine hang.  75 adds room for the wait into the next UTC day
+    # (tests/e2e/_window.py, up to 40 min) when a run reaches it shortly
+    # before midnight.
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:

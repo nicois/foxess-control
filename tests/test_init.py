@@ -1,5 +1,6 @@
 """Tests for FoxESS Control integration setup and service handlers."""
 
+import asyncio
 import datetime
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -27,6 +28,7 @@ from custom_components.foxess_control import (
     _sanitize_group,
     _should_start_realtime_ws,
     _should_suspend_discharge,
+    _stop_realtime_ws,
 )
 from custom_components.foxess_control.const import (
     CONF_WEB_USERNAME,
@@ -383,10 +385,9 @@ class TestMergeWithExisting:
         assert len(result) == 1
         assert result[0]["workMode"] == "ForceCharge"
 
-    def test_auto_disabled_group_re_enabled(self) -> None:
-        """Groups disabled by the API after their window are re-enabled."""
+    def test_switched_off_group_is_kept_off(self) -> None:
+        """A disabled group is not a placeholder: kept, and still disabled."""
         inverter = MagicMock(spec=Inverter)
-        inverter.ledger.enable_for.return_value = 1
         inverter.get_schedule.return_value = {
             "enable": 1,
             "groups": [
@@ -403,7 +404,7 @@ class TestMergeWithExisting:
 
         assert len(result) == 2
         fc = [g for g in result if g["workMode"] == "ForceCharge"][0]
-        assert fc["enable"] == 1
+        assert fc["enable"] == 0
 
     def test_empty_schedule(self) -> None:
         inverter = MagicMock(spec=Inverter)
@@ -966,6 +967,53 @@ class TestResolveStartEndExplicit:
         ):
             _resolve_start_end_explicit(datetime.time(10, 0), datetime.time(15, 0))
 
+    def test_window_already_over_today_means_tomorrow(self) -> None:
+        """Issue #61: at 20:00, 02:00-06:00 is the coming night."""
+        with patch(
+            "custom_components.foxess_control.dt_util.now",
+            return_value=datetime.datetime(2026, 12, 24, 20, 0, 0),
+        ):
+            start, end = _resolve_start_end_explicit(
+                datetime.time(2, 0), datetime.time(6, 0)
+            )
+        assert start == datetime.datetime(2026, 12, 25, 2, 0, 0)
+        assert end == datetime.datetime(2026, 12, 25, 6, 0, 0)
+
+    def test_window_under_way_stays_today(self) -> None:
+        with patch(
+            "custom_components.foxess_control.dt_util.now",
+            return_value=datetime.datetime(2026, 12, 24, 3, 0, 0),
+        ):
+            start, end = _resolve_start_end_explicit(
+                datetime.time(2, 0), datetime.time(6, 0)
+            )
+        assert start == datetime.datetime(2026, 12, 24, 2, 0, 0)
+        assert end == datetime.datetime(2026, 12, 24, 6, 0, 0)
+
+
+class TestResolveStartEndTomorrow:
+    def test_start_time_whose_window_is_over_means_tomorrow(self) -> None:
+        """Issue #61 for force_charge and the other timed actions."""
+        with patch(
+            "custom_components.foxess_control.dt_util.now",
+            return_value=datetime.datetime(2026, 12, 24, 20, 0, 0),
+        ):
+            start, end = _resolve_start_end(
+                datetime.timedelta(hours=4), datetime.time(2, 0)
+            )
+        assert start == datetime.datetime(2026, 12, 25, 2, 0, 0)
+        assert end == datetime.datetime(2026, 12, 25, 6, 0, 0)
+
+    def test_start_time_inside_its_window_stays_today(self) -> None:
+        with patch(
+            "custom_components.foxess_control.dt_util.now",
+            return_value=datetime.datetime(2026, 12, 24, 3, 0, 0),
+        ):
+            start, end = _resolve_start_end(
+                datetime.timedelta(hours=4), datetime.time(2, 0)
+            )
+        assert start == datetime.datetime(2026, 12, 24, 2, 0, 0)
+
 
 class TestRemoveModeFromSchedule:
     """Tests for _remove_mode_from_schedule."""
@@ -1028,9 +1076,8 @@ class TestRemoveModeFromSchedule:
         assert len(groups) == 1
         assert groups[0]["workMode"] == "ForceCharge"
 
-    def test_re_enables_auto_disabled_groups(self) -> None:
+    def test_keeps_switched_off_groups_off(self) -> None:
         inv = MagicMock(spec=Inverter)
-        inv.ledger.enable_for.return_value = 1
         inv.get_schedule.return_value = {
             "groups": [
                 {**self._make_group("ForceCharge", 2, 6), "enable": 0},
@@ -1041,7 +1088,7 @@ class TestRemoveModeFromSchedule:
         _remove_mode_from_schedule(inv, WorkMode.FORCE_DISCHARGE, 15)
 
         groups = inv.set_schedule.call_args.args[0]
-        assert groups[0]["enable"] == 1
+        assert groups[0]["enable"] == 0
 
     def test_rejects_schedule_with_unmanaged_mode(self) -> None:
         inv = MagicMock(spec=Inverter)
@@ -2445,3 +2492,78 @@ class TestWsGateClosesAtWindowEnd:
             "live ws->api->ws idle sawtooth (C-020/C-025)."
         )
         assert dd.realtime_ws is None
+
+
+class _SlowConnectWs:
+    """A WebSocket whose connect stays in flight until ``release`` is set."""
+
+    instances: list["_SlowConnectWs"] = []
+    release: asyncio.Event
+
+    def __init__(self, *_args: Any, **_kwargs: Any) -> None:
+        self.is_active = False
+        self.is_connected = False
+        type(self).instances.append(self)
+
+    async def async_connect(self) -> None:
+        await self.release.wait()
+        self.is_active = self.is_connected = True
+
+    def request_stop(self) -> None:
+        pass
+
+    _on_data: Any = None
+
+    async def async_disconnect(self) -> None:
+        self.is_active = self.is_connected = False
+
+
+class TestRealtimeWsStartIsSerialised:
+    """Two callers arriving together must not open two WebSockets.
+
+    Only the last one was remembered, so the other was never stopped: the two
+    fought over the cloud's stream during the session, and the orphan kept
+    streaming after it, turning the data source back to ``ws``.
+    """
+
+    @staticmethod
+    def _hass() -> MagicMock:
+        _SlowConnectWs.instances = []
+        _SlowConnectWs.release = asyncio.Event()
+        hass = _make_ws_hass(ws_mode="always")
+        dd: FoxESSControlData = hass.data[DOMAIN]
+        dd.plant_id = "plant"
+        dd.web_session = MagicMock()
+        entry = hass.config_entries.async_get_entry.return_value
+        entry.data = {CONF_WEB_USERNAME: "user", "web_password": "0" * 32}
+        return hass
+
+    @pytest.mark.asyncio
+    async def test_concurrent_starts_open_one_connection(self) -> None:
+        hass = self._hass()
+        with patch("custom_components.foxess_control.FoxESSRealtimeWS", _SlowConnectWs):
+            starts = [
+                asyncio.create_task(_maybe_start_realtime_ws(hass)) for _ in range(2)
+            ]
+            await asyncio.sleep(0)  # both reach their first suspension
+            _SlowConnectWs.release.set()
+            await asyncio.gather(*starts)
+
+        assert len(_SlowConnectWs.instances) == 1
+        assert hass.data[DOMAIN].realtime_ws is _SlowConnectWs.instances[0]
+
+    @pytest.mark.asyncio
+    async def test_stop_during_a_start_leaves_nothing_connected(self) -> None:
+        hass = self._hass()
+        with patch("custom_components.foxess_control.FoxESSRealtimeWS", _SlowConnectWs):
+            start = asyncio.create_task(_maybe_start_realtime_ws(hass))
+            await asyncio.sleep(0)
+            stop = asyncio.create_task(_stop_realtime_ws(hass))
+            await asyncio.sleep(0)
+            _SlowConnectWs.release.set()
+            # The stop lingers for one last frame; none will come here.
+            with patch("custom_components.foxess_control._WS_LINGER_TIMEOUT", 0):
+                await asyncio.gather(start, stop)
+
+        assert hass.data[DOMAIN].realtime_ws is None
+        assert not any(ws.is_connected for ws in _SlowConnectWs.instances)
