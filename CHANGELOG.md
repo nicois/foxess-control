@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.24-beta.6
 
 ### Fixed
 - **Smart charge starts early enough when the battery is cold (issue #70).** A cold battery accepts much less power, but until the integration had seen that for itself, it planned for full power. One 9.6 kWh battery at 8 °C ended at 87 % instead of 98 %. Below 11 °C it now assumes 45 % of the charge power until your battery has shown what it can take. If yours copes better with cold, charging starts earlier than needed for the first few cold nights. This needs the battery temperature, so web credentials must be set.
