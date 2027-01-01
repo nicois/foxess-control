@@ -128,6 +128,14 @@ DEFAULT_LOCAL_URL = "http://foxess.local:18080"
 # stream every ~5 s; the poll refreshes temperatures, work mode and the
 # schedule, and backs the stream when it is down. A LAN request, so cheap.
 DEFAULT_LOCAL_POLLING_INTERVAL = 60
+# Which FoxESS portal the account was made on (issue #46).  Each refuses the
+# other's API keys.  An entry without a region predates the choice: global.
+CONF_CLOUD_REGION = "cloud_region"
+DEFAULT_CLOUD_REGION = "global"
+CLOUD_REGIONS = {
+    "global": "https://www.foxesscloud.com",
+    "north_america": "https://portal.foxesscloud.us",
+}
 CONF_WEB_USERNAME = "web_username"
 CONF_WEB_PASSWORD = "web_password"
 # Which web portal login the account uses.  "auto" tries the v1 login first

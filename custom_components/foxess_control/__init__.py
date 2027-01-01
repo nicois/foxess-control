@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import datetime
 import logging
-import os
 import time as _time
 import uuid
 from functools import partial
@@ -129,6 +128,7 @@ from ._schedule_ownership import async_setup_ownership, ownership_store
 from ._schedule_reconcile import (
     reconcile_schedule as reconcile_schedule,
 )
+from .cloud_region import cloud_base_url, cloud_ws_url
 from .const import (
     BACKEND_LOCAL,
     CONF_API_KEY,
@@ -1165,11 +1165,10 @@ async def _connect_realtime_ws(hass: HomeAssistant) -> None:
     # Get or create web session (reused across discharge sessions)
     web_session: FoxESSWebSession | None = dd.web_session
     if web_session is None:
-        _sim = os.environ.get("FOXESS_SIMULATOR_URL")
         web_session = FoxESSWebSession(
             username,
             password_md5,
-            base_url=_sim,
+            base_url=cloud_base_url(entry.data),
             session=async_get_clientsession(hass),
             login_version=entry.data.get(
                 CONF_WEB_LOGIN_VERSION, DEFAULT_WEB_LOGIN_VERSION
@@ -1208,9 +1207,6 @@ async def _connect_realtime_ws(hass: HomeAssistant) -> None:
         # and _stop_realtime_ws handles the final cleanup.
         patch_data(coordinator, {"_data_source": "api"})
 
-    _sim = os.environ.get("FOXESS_SIMULATOR_URL")
-    _ws_url = _sim.replace("http://", "ws://") + "/dew/v0/wsmaitian" if _sim else None
-
     def _should_reconnect() -> bool:
         # The autonomous reconnect loop's single reconciliation point:
         # reconnect only when the start-gate still authorises the WS.
@@ -1238,7 +1234,7 @@ async def _connect_realtime_ws(hass: HomeAssistant) -> None:
         web_session,
         on_data,
         on_disconnect,
-        ws_url=_ws_url,
+        ws_url=cloud_ws_url(entry.data),
         should_reconnect=_should_reconnect,
         additional_pv=_additional_pv,
     )
@@ -1480,8 +1476,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     entity_mode = bool(entity_map)
     api_key = entry.data.get(CONF_API_KEY, "")
 
-    sim_url = os.environ.get("FOXESS_SIMULATOR_URL")
-
     local_mode = entry.data.get(CONF_BACKEND) == BACKEND_LOCAL
 
     inverter: ControlBackend | None = None
@@ -1497,7 +1491,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         except LocalGatewayError as err:
             raise ConfigEntryNotReady(f"Local gateway [{err.code}]: {err}") from err
     elif api_key:
-        client = FoxESSClient(api_key, base_url=sim_url)
+        client = FoxESSClient(api_key, base_url=cloud_base_url(entry.data))
         from .domain_data import build_config
 
         inverter = Inverter(
@@ -1583,11 +1577,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if entry.data.get(CONF_WEB_USERNAME) and dd.web_session is None and not local_mode:
         from .foxess.web_session import FoxESSWebSession
 
-        _sim = os.environ.get("FOXESS_SIMULATOR_URL")
         web_session = FoxESSWebSession(
             entry.data[CONF_WEB_USERNAME],
             entry.data[CONF_WEB_PASSWORD],
-            base_url=_sim,
+            base_url=cloud_base_url(entry.data),
             session=async_get_clientsession(hass),
             login_version=entry.data.get(
                 CONF_WEB_LOGIN_VERSION, DEFAULT_WEB_LOGIN_VERSION

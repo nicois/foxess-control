@@ -23,9 +23,11 @@ from custom_components.foxess_control.config_flow import FoxessControlConfigFlow
 from custom_components.foxess_control.const import (
     BACKEND_CLOUD,
     BACKEND_LOCAL,
+    CLOUD_REGIONS,
     CONF_API_KEY,
     CONF_BACKEND,
     CONF_BATTERY_CAPACITY_KWH,
+    CONF_CLOUD_REGION,
     CONF_DEVICE_SERIAL,
     CONF_LOCAL_TOKEN,
     CONF_LOCAL_URL,
@@ -270,15 +272,19 @@ class TestSwitchToCloud:
         kwargs = flow.async_show_form.call_args.kwargs
         assert kwargs["step_id"] == "reconfigure_cloud"
         defaults = {str(k): k.default() for k in kwargs["data_schema"].schema}
-        assert defaults == {CONF_API_KEY: "key123"}
+        assert defaults == {CONF_API_KEY: "key123", CONF_CLOUD_REGION: "global"}
 
     @pytest.mark.asyncio
     async def test_switch_back_validates_the_key_for_this_inverter(self) -> None:
         entry = _entry(dict(self.LOCAL_DATA), title="KH10 SIM0001 (local)")
         flow = _flow(entry)
         with patch(_VALIDATE) as validate:
-            result = await flow.async_step_reconfigure_cloud({CONF_API_KEY: "key456"})
-        validate.assert_called_once_with("key456", "SIM0001")
+            result = await flow.async_step_reconfigure_cloud(
+                {CONF_API_KEY: "key456", CONF_CLOUD_REGION: "north_america"}
+            )
+        validate.assert_called_once_with(
+            "key456", "SIM0001", CLOUD_REGIONS["north_america"]
+        )
         assert result["reason"] == "backend_switched"
         kwargs = _update(flow)
         assert flow.async_update_reload_and_abort.call_args.args[0] is entry
@@ -287,6 +293,7 @@ class TestSwitchToCloud:
             **self.LOCAL_DATA,
             CONF_BACKEND: BACKEND_CLOUD,
             CONF_API_KEY: "key456",
+            CONF_CLOUD_REGION: "north_america",
         }
         assert kwargs["title"] == "FoxESS SIM0001"
 

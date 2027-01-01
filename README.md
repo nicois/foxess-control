@@ -24,7 +24,7 @@ FoxESS Control polls real-time inverter data (battery SoC, charge/discharge powe
 ## Prerequisites
 
 - A FoxESS inverter connected to FoxESS Cloud
-- A FoxESS Cloud API key (generate one at [foxesscloud.com](https://www.foxesscloud.com/) under User Profile > API Management)
+- A FoxESS Cloud API key (generate one at [foxesscloud.com](https://www.foxesscloud.com/) under User Profile > API Management) — for a North American account, at [portal.foxesscloud.us](https://portal.foxesscloud.us/) instead
 - Your inverter's device serial number
 
 > **Note:** If you use [foxess_modbus](https://github.com/nathanmarlor/foxess_modbus), the cloud API key is optional. See [Entity mode](#entity-mode-foxess_modbus-interop) for details.
@@ -69,6 +69,8 @@ FoxESS Control polls real-time inverter data (battery SoC, charge/discharge powe
 4. For the cloud, enter your **API Key** and **Device Serial Number**. The integration validates your credentials by querying the FoxESS Cloud API. If successful, the integration is added.
 
 ### Web credentials (optional)
+
+**Account region:** leave it on *Global* unless your FoxESS account was created in North America (portal.foxesscloud.us). An API key only works in its own region. North American support is new, and live data there is unconfirmed; if it does not connect, leave the web credentials blank and the integration polls every 5 minutes.
 
 After entering your API key and serial, an optional second step allows you to provide your **FoxESS Cloud web portal** username and password (the same credentials you use to log in at [foxesscloud.com](https://www.foxesscloud.com/)). These enable the real-time WebSocket data feature (see below). You can skip this step and add credentials later via **Configure > Reconfigure**.
 

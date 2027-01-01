@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import os
 from typing import TYPE_CHECKING, Any
 
 import requests
@@ -26,9 +25,11 @@ from homeassistant.helpers.selector import (
     TextSelectorType,
 )
 
+from .cloud_region import cloud_base_url, cloud_ws_url
 from .const import (
     BACKEND_CLOUD,
     BACKEND_LOCAL,
+    CLOUD_REGIONS,
     CONF_ADDITIONAL_PV_POWER_VARIABLE,
     CONF_API_KEY,
     CONF_BACKEND,
@@ -36,6 +37,7 @@ from .const import (
     CONF_BAT_DISCHARGE_POWER_ENTITY,
     CONF_BATTERY_CAPACITY_KWH,
     CONF_CHARGE_POWER_ENTITY,
+    CONF_CLOUD_REGION,
     CONF_DEVICE_SERIAL,
     CONF_DISCHARGE_POWER_ENTITY,
     CONF_EXPORT_LIMIT_ENTITY,
@@ -56,6 +58,7 @@ from .const import (
     CONF_WORK_MODE_ENTITY,
     CONF_WS_ALL_SESSIONS,
     CONF_WS_MODE,
+    DEFAULT_CLOUD_REGION,
     DEFAULT_LOCAL_URL,
     DEFAULT_SCHEDULE_API_VERSION,
     DEFAULT_SCHEDULER_HANDBACK,
@@ -213,15 +216,46 @@ def _captured_min_soc_text(hass: HomeAssistant) -> str:
     return f"{captured}%"
 
 
-def _validate_credentials(api_key: str, device_serial: str) -> None:
-    """Validate API credentials by fetching device detail (blocking).
-
-    Honours ``FOXESS_SIMULATOR_URL`` as setup does, so a containerised HA
-    pointed at the simulator validates against it (C-029).
-    """
-    client = FoxESSClient(api_key, base_url=os.environ.get("FOXESS_SIMULATOR_URL"))
+def _validate_credentials(api_key: str, device_serial: str, base_url: str) -> None:
+    """Validate API credentials by fetching device detail (blocking)."""
+    client = FoxESSClient(api_key, base_url=base_url)
     inverter = Inverter(client, device_serial)
     inverter.get_detail()
+
+
+async def _check_cloud(
+    hass: HomeAssistant, api_key: str, serial: str, data: Mapping[str, Any]
+) -> dict[str, str]:
+    """Try the key on the portal of *data*'s region; returns form errors."""
+    try:
+        await hass.async_add_executor_job(
+            _validate_credentials, api_key, serial, cloud_base_url(data)
+        )
+    except FoxESSApiError as err:
+        _LOGGER.warning("FoxESS API rejected credentials: %s", err)
+        return {"base": "invalid_auth"}
+    except requests.RequestException as err:
+        # A key from another region is refused with HTTP 401, not an errno.
+        if err.response is not None and err.response.status_code in (401, 403):
+            _LOGGER.warning("FoxESS API refused the API key: %s", err)
+            return {"base": "invalid_auth"}
+        _LOGGER.warning("Could not reach FoxESS Cloud API: %s", err)
+        return {"base": "cannot_connect"}
+    return {}
+
+
+def _region_field(data: Mapping[str, Any]) -> dict[vol.Marker, Any]:
+    """The region choice, showing *data*'s."""
+    region = data.get(CONF_CLOUD_REGION, DEFAULT_CLOUD_REGION)
+    return {
+        vol.Required(CONF_CLOUD_REGION, default=region): SelectSelector(
+            SelectSelectorConfig(
+                options=list(CLOUD_REGIONS),
+                mode=SelectSelectorMode.DROPDOWN,
+                translation_key=CONF_CLOUD_REGION,
+            )
+        )
+    }
 
 
 def _gateway_input(user_input: dict[str, Any]) -> tuple[str, str]:
@@ -366,19 +400,13 @@ class FoxessControlConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
 
         if user_input is not None:
-            try:
-                await self.hass.async_add_executor_job(
-                    _validate_credentials,
-                    user_input[CONF_API_KEY],
-                    user_input[CONF_DEVICE_SERIAL],
-                )
-            except FoxESSApiError as err:
-                _LOGGER.warning("FoxESS API rejected credentials: %s", err)
-                errors["base"] = "invalid_auth"
-            except requests.RequestException as err:
-                _LOGGER.warning("Could not reach FoxESS Cloud API: %s", err)
-                errors["base"] = "cannot_connect"
-            else:
+            errors = await _check_cloud(
+                self.hass,
+                user_input[CONF_API_KEY],
+                user_input[CONF_DEVICE_SERIAL],
+                user_input,
+            )
+            if not errors:
                 await self.async_set_unique_id(user_input[CONF_DEVICE_SERIAL])
                 self._abort_if_unique_id_configured()
                 self._api_data = user_input
@@ -390,6 +418,7 @@ class FoxessControlConfigFlow(ConfigFlow, domain=DOMAIN):
                 {
                     vol.Required(CONF_API_KEY): str,
                     vol.Required(CONF_DEVICE_SERIAL): str,
+                    **_region_field(user_input or {}),
                 }
             ),
             errors=errors,
@@ -454,7 +483,10 @@ class FoxessControlConfigFlow(ConfigFlow, domain=DOMAIN):
         Returns a dict of errors (empty on success).
         """
         errors: dict[str, str] = {}
-        session = FoxESSWebSession(username, password_hash, login_version=login_version)
+        base_url = cloud_base_url(self._api_data)
+        session = FoxESSWebSession(
+            username, password_hash, base_url=base_url, login_version=login_version
+        )
         try:
             await session.async_login()
         except FoxESSWebAuthError as err:
@@ -467,7 +499,7 @@ class FoxessControlConfigFlow(ConfigFlow, domain=DOMAIN):
         plant_id: str | None = None
         if not errors:
             try:
-                client = FoxESSClient(self._api_data[CONF_API_KEY])
+                client = FoxESSClient(self._api_data[CONF_API_KEY], base_url=base_url)
                 inverter = Inverter(client, self._api_data[CONF_DEVICE_SERIAL])
                 plant_id = await self.hass.async_add_executor_job(inverter.get_plant_id)
             except (
@@ -485,6 +517,7 @@ class FoxessControlConfigFlow(ConfigFlow, domain=DOMAIN):
                 session,
                 on_data=lambda _: None,  # type: ignore[arg-type,return-value]
                 on_disconnect=lambda: None,
+                ws_url=cloud_ws_url(self._api_data),
             )
             try:
                 await ws.async_connect()
@@ -595,17 +628,8 @@ class FoxessControlConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             new_key = user_input[CONF_API_KEY]
             serial = self._api_data[CONF_DEVICE_SERIAL]
-            try:
-                await self.hass.async_add_executor_job(
-                    _validate_credentials, new_key, serial
-                )
-            except FoxESSApiError as err:
-                _LOGGER.warning("FoxESS API rejected credentials: %s", err)
-                errors["base"] = "invalid_auth"
-            except requests.RequestException as err:
-                _LOGGER.warning("Could not reach FoxESS Cloud API: %s", err)
-                errors["base"] = "cannot_connect"
-            else:
+            errors = await _check_cloud(self.hass, new_key, serial, self._api_data)
+            if not errors:
                 entry = self.hass.config_entries.async_get_entry(
                     self.context["entry_id"]
                 )
@@ -716,17 +740,13 @@ class FoxessControlConfigFlow(ConfigFlow, domain=DOMAIN):
         serial = _entry_serial(entry)
         if user_input is not None:
             api_key = str(user_input[CONF_API_KEY]).strip()
-            try:
-                await self.hass.async_add_executor_job(
-                    _validate_credentials, api_key, serial
+            region = {
+                CONF_CLOUD_REGION: user_input.get(
+                    CONF_CLOUD_REGION, DEFAULT_CLOUD_REGION
                 )
-            except FoxESSApiError as err:
-                _LOGGER.warning("FoxESS API rejected credentials: %s", err)
-                errors["base"] = "invalid_auth"
-            except requests.RequestException as err:
-                _LOGGER.warning("Could not reach FoxESS Cloud API: %s", err)
-                errors["base"] = "cannot_connect"
-            else:
+            }
+            errors = await _check_cloud(self.hass, api_key, serial, region)
+            if not errors:
                 extra: dict[str, Any] = {}
                 if _has_generated_title(entry):
                     extra["title"] = f"FoxESS {serial}"
@@ -736,6 +756,7 @@ class FoxessControlConfigFlow(ConfigFlow, domain=DOMAIN):
                         **entry.data,
                         CONF_BACKEND: BACKEND_CLOUD,
                         CONF_API_KEY: api_key,
+                        **region,
                     },
                     reason="backend_switched",
                     **extra,
@@ -749,7 +770,9 @@ class FoxessControlConfigFlow(ConfigFlow, domain=DOMAIN):
         )
         return self.async_show_form(
             step_id="reconfigure_cloud",
-            data_schema=vol.Schema({key_field: str}),
+            data_schema=vol.Schema(
+                {key_field: str, **_region_field(user_input or entry.data)}
+            ),
             errors=errors,
         )
 

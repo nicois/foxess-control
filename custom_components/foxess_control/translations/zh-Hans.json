@@ -323,7 +323,11 @@
         "description": "输入您的 FoxESS Cloud API 凭据。如果您改用 foxess_modbus 集成，则可以在没有云 API 密钥的情况下运行 — 请参阅文档。",
         "data": {
           "api_key": "API 密钥",
-          "device_serial": "设备序列号"
+          "device_serial": "设备序列号",
+          "cloud_region": "账户区域"
+        },
+        "data_description": {
+          "cloud_region": "选择您的 FoxESS 账户和 API 密钥的创建区域。密钥只能在其所属区域使用。"
         }
       },
       "entity": {
@@ -396,7 +400,11 @@
         "title": "FoxESS Cloud",
         "description": "通过 FoxESS Cloud API 连接此逆变器。实体、历史记录、仪表板和设置都会保留，网关设置也会保留以便切换回来。",
         "data": {
-          "api_key": "API 密钥"
+          "api_key": "API 密钥",
+          "cloud_region": "账户区域"
+        },
+        "data_description": {
+          "cloud_region": "选择您的 FoxESS 账户和 API 密钥的创建区域。密钥只能在其所属区域使用。"
         }
       }
     },
@@ -561,6 +569,12 @@
         "auto": "自动(先 v1,后 v2)",
         "v1": "v1",
         "v2": "v2"
+      }
+    },
+    "cloud_region": {
+      "options": {
+        "global": "全球，包括欧洲和澳大利亚 (foxesscloud.com)",
+        "north_america": "北美 (portal.foxesscloud.us)"
       }
     }
   }

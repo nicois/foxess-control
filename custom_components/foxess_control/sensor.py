@@ -18,6 +18,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util  # noqa: F401 — test patching target
 
 from ._helpers import _dd
+from .cloud_region import cloud_base_url
 from .const import CONF_DEVICE_SERIAL, CONF_WEB_USERNAME, DOMAIN
 from .coordinator import FoxESSDataCoordinator
 from .foxess.inverter import REPORTED_WORK_MODES
@@ -82,7 +83,7 @@ def _device_info(entry: ConfigEntry, *, model: str | None = None) -> DeviceInfo:
         manufacturer="FoxESS",
         model=model,
         serial_number=entry.data.get(CONF_DEVICE_SERIAL),
-        configuration_url="https://www.foxesscloud.com",
+        configuration_url=cloud_base_url(entry.data),
     )
 
 
