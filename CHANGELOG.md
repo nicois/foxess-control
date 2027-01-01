@@ -28,6 +28,11 @@
 - **Live data no longer drops to `api` for about 40 s every 5½ minutes.** The FoxESS cloud stops pushing live frames about 300 s after every WebSocket connect, although the socket stays open, and asking again on the same socket only returns one cached frame. So `sensor.foxess_data_freshness` went `ws` -> `api` -> `ws` about every 5 min 36 s, with the data frozen for about 40 s each time. Now, 270 s after a connect, a second socket is opened next to the live one and takes over on its first fresh, plausible frame; the old socket is then closed. If the new socket delivers nothing within 15 s it is closed, the old one is kept and the handover is retried after 10 s, doubling after each further failure in a row (at most 5 min). A successful handover is logged at debug level only. The 30 s silence check stays as the safety net.
 - **Live data no longer stays on `api` when every WebSocket frame is being dropped.** If the plausibility check's reference value got stuck (for example two different levels alternating, each more than 10x from the reference and from each other), every frame was dropped and nothing ever timed out or reconnected, so `sensor.foxess_data_freshness` stayed on `api` while the socket looked connected. If no frame has been accepted for 120 s while frames keep arriving, the WebSocket now logs a warning and reconnects, which resets the reference.
 
+## 1.0.23.1
+
+### Fixed
+- **A schedule group you switched off now always stays off (issue #31).** If you switched a group off after its window had ended for the day, or Home Assistant first saw it off at that time, starting or ending a session or clearing one kind of override switched it back on, and it ran again the next day. The integration wrongly assumed that FoxESS switches groups off after their window. Groups are now written back as they were read. If a group you had switched off is on again, switch it off once more after updating.
+
 ## 1.0.23
 
 Consolidates the 1.0.23-beta.2 … beta.8 pre-releases (beta.1 and beta.7 were not published). Headline: schedules you make in the FoxESS app are left alone, discharge stays above the house load, Self Use keeps your Min SoC on grid, live data comes from the right inverter and the right grid direction, the regular data poll keeps running while live data stalls, and a window already over today means tomorrow.
