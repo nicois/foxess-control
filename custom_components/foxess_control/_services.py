@@ -198,9 +198,7 @@ def _register_services(hass: HomeAssistant) -> None:
                     continue
                 if g.get("workMode") == mode_filter:
                     continue
-                group = _sanitize_group(g)
-                group["enable"] = inverter.ledger.enable_for(g)
-                kept.append(group)
+                kept.append(_sanitize_group(g))
             if kept:
                 await hass.async_add_executor_job(inverter.set_schedule, kept)
             else:

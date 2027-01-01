@@ -868,14 +868,14 @@ The full-replacement model means: if you skip a group on the way
 back, you lose it. Always echo back unrelated groups (after
 sanitisation) when modifying one.
 
-### Auto-disabled groups (gotcha)
+### Disabled groups
 
-Groups whose time window has passed for the day appear in the
-`scheduler/get` response with `enable: 0`. They are **not** "deleted
-and should be dropped"; FoxESS auto-flips them off so they don't
-re-trigger today, then re-enables them tomorrow. Filtering on
-`enable == 1` to identify "active" groups will silently destroy any
-recurring daily slot whose window has already elapsed.
+A group applies every day until it is changed; FoxESS does not switch it
+off when its window has passed. One returned with `enable: 0` was
+switched off by the user or another client. Echo it back **as it is**:
+filtering on `enable == 1` deletes it, and writing `enable: 1` starts a
+window its owner turned off. (Earlier versions of this document said that
+FoxESS switches groups off after their window. That was a mistake.)
 
 The right filter is `workMode != "Invalid"`. Treat only `Invalid`
 as the placeholder marker.

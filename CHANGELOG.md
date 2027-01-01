@@ -5,6 +5,9 @@
 ### Added
 - **Web login for accounts that need the v2 FoxESS login.** Some accounts are only known to FoxESS's newer login, so entering web credentials failed with "Username not found" (errno 41030) and real-time data could not be used. The web credentials form now has a **Web Login** choice. **Automatic** (the default, also for existing installs) tries the original login first and the v2 login only if the username is unknown there; **v1** or **v2** always uses that one.
 
+### Fixed
+- **A schedule group you switched off now always stays off (FoxESS Cloud).** If you switched a group off after its window had ended for the day, or Home Assistant first saw it off at that time, starting or ending a session or clearing one kind of override switched it back on, and it ran again the next day. The integration wrongly assumed that FoxESS switches groups off after their window. Groups are now written back as they were read. The local gateway was not affected.
+
 ## 1.0.24-beta.3
 
 (beta.2 was not published.)
@@ -27,6 +30,11 @@
 - **The battery taper model no longer learns your own pacing as battery limits (found in the issue #50 diagnostics).** Each minute of a smart session compared the battery's power with the inverter's maximum. So a 2 kW paced discharge on a 10.5 kW inverter was learned as "the battery only manages 19 % at this charge level", and every paced minute counted towards a "cold battery" limit. The model now learns only when the battery delivers less than it was asked for, after allowing for solar and the export limit. Because the old profile mostly holds pacing, it is discarded once on upgrade (a warning in the log says so) and relearned. Until it has relearned, charge and discharge times, deferred starts and the forecast assume no taper.
 - **Live data no longer drops to `api` for about 40 s every 5½ minutes.** The FoxESS cloud stops pushing live frames about 300 s after every WebSocket connect, although the socket stays open, and asking again on the same socket only returns one cached frame. So `sensor.foxess_data_freshness` went `ws` -> `api` -> `ws` about every 5 min 36 s, with the data frozen for about 40 s each time. Now, 270 s after a connect, a second socket is opened next to the live one and takes over on its first fresh, plausible frame; the old socket is then closed. If the new socket delivers nothing within 15 s it is closed, the old one is kept and the handover is retried after 10 s, doubling after each further failure in a row (at most 5 min). A successful handover is logged at debug level only. The 30 s silence check stays as the safety net.
 - **Live data no longer stays on `api` when every WebSocket frame is being dropped.** If the plausibility check's reference value got stuck (for example two different levels alternating, each more than 10x from the reference and from each other), every frame was dropped and nothing ever timed out or reconnected, so `sensor.foxess_data_freshness` stayed on `api` while the socket looked connected. If no frame has been accepted for 120 s while frames keep arriving, the WebSocket now logs a warning and reconnects, which resets the reference.
+
+## 1.0.23.1
+
+### Fixed
+- **A schedule group you switched off now always stays off (issue #31).** If you switched a group off after its window had ended for the day, or Home Assistant first saw it off at that time, starting or ending a session or clearing one kind of override switched it back on, and it ran again the next day. The integration wrongly assumed that FoxESS switches groups off after their window. Groups are now written back as they were read. If a group you had switched off is on again, switch it off once more after updating.
 
 ## 1.0.23
 
