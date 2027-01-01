@@ -490,11 +490,22 @@ async def handle_battery_soc_set(request: web.Request) -> web.Response:
 
 
 async def handle_login(request: web.Request) -> web.Response:
+    """Serve the v1 and v2 web logins, which differ in path and body."""
     model = _model(request)
+    is_v2 = request.path == "/foxess/biz/auth/login"
+    model.web_login_attempts.append("v2" if is_v2 else "v1")
     if model.active_fault == "wrong_password":
         return _api_response(None, errno=41038, msg="Incorrect password")
     body = await request.json()
-    _LOGGER.info("Login: user=%s", body.get("user"))
+    username = body.get("account" if is_v2 else "user")
+    _LOGGER.info("Login: user=%s", username)
+    accepted = model.web_login_v2_accepted if is_v2 else model.web_login_v1_accepted
+    if not username or not accepted:
+        return _api_response(
+            None,
+            errno=41030,
+            msg="Username not found. Please check the spelling or try another username",
+        )
     return _api_response({"token": f"sim-token-{model.device_sn}"})
 
 
@@ -747,6 +758,7 @@ def create_app() -> web.Application:
 
     # Web portal auth
     app.router.add_post("/basic/v0/user/login", handle_login)
+    app.router.add_post("/foxess/biz/auth/login", handle_login)
 
     # Web portal data
     app.router.add_get("/dew/v0/device/detail", handle_web_device_detail)

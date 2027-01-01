@@ -50,6 +50,7 @@ from .const import (
     CONF_SCHEDULE_API_VERSION,
     CONF_SCHEDULER_HANDBACK,
     CONF_SOC_ENTITY,
+    CONF_WEB_LOGIN_VERSION,
     CONF_WEB_PASSWORD,
     CONF_WEB_USERNAME,
     CONF_WORK_MODE_ENTITY,
@@ -58,8 +59,10 @@ from .const import (
     DEFAULT_LOCAL_URL,
     DEFAULT_SCHEDULE_API_VERSION,
     DEFAULT_SCHEDULER_HANDBACK,
+    DEFAULT_WEB_LOGIN_VERSION,
     DOMAIN,
     SCHEDULE_API_VERSION_OPTIONS,
+    WEB_LOGIN_VERSION_OPTIONS,
     WS_MODE_ALWAYS,
     WS_MODE_AUTO,
     WS_MODE_SMART_SESSIONS,
@@ -444,13 +447,14 @@ class FoxessControlConfigFlow(ConfigFlow, domain=DOMAIN):
         self,
         username: str,
         password_hash: str,
+        login_version: str = DEFAULT_WEB_LOGIN_VERSION,
     ) -> dict[str, str]:
         """Validate web login, plantId discovery, and WebSocket.
 
         Returns a dict of errors (empty on success).
         """
         errors: dict[str, str] = {}
-        session = FoxESSWebSession(username, password_hash)
+        session = FoxESSWebSession(username, password_hash, login_version=login_version)
         try:
             await session.async_login()
         except FoxESSWebAuthError as err:
@@ -500,6 +504,9 @@ class FoxessControlConfigFlow(ConfigFlow, domain=DOMAIN):
 
         The password is hashed (MD5) before storage.  If the user pastes
         an MD5 hex string directly, it is stored as-is.
+
+        The login version is stored with them: ``auto`` (default) finds
+        the login that knows the account, ``v1`` / ``v2`` pin one.
         """
         errors: dict[str, str] = {}
         is_reconfigure = self.source == "reconfigure"
@@ -508,6 +515,9 @@ class FoxessControlConfigFlow(ConfigFlow, domain=DOMAIN):
             username = user_input.get(CONF_WEB_USERNAME, "").strip()
             raw_password = user_input.get(CONF_WEB_PASSWORD, "").strip()
             password_hash = ""
+            login_version = user_input.get(
+                CONF_WEB_LOGIN_VERSION, DEFAULT_WEB_LOGIN_VERSION
+            )
 
             if username and raw_password:
                 password_hash = ensure_password_hash(raw_password)
@@ -519,17 +529,21 @@ class FoxessControlConfigFlow(ConfigFlow, domain=DOMAIN):
                     password_hash[-4:],
                     self.source,
                 )
-                errors = await self._validate_web_credentials(username, password_hash)
+                errors = await self._validate_web_credentials(
+                    username, password_hash, login_version
+                )
 
             if not errors:
                 full_data = {**self._api_data}
                 if username and raw_password:
                     full_data[CONF_WEB_USERNAME] = username
                     full_data[CONF_WEB_PASSWORD] = password_hash
+                    full_data[CONF_WEB_LOGIN_VERSION] = login_version
                 else:
                     # Blank fields clear web credentials
                     full_data.pop(CONF_WEB_USERNAME, None)
                     full_data.pop(CONF_WEB_PASSWORD, None)
+                    full_data.pop(CONF_WEB_LOGIN_VERSION, None)
 
                 if is_reconfigure:
                     return self.async_update_reload_and_abort(
@@ -541,13 +555,27 @@ class FoxessControlConfigFlow(ConfigFlow, domain=DOMAIN):
                     data=full_data,
                 )
 
-        current_username = self._api_data.get(CONF_WEB_USERNAME, "")
+        # After a failed attempt, show what was just entered.
+        shown = {**self._api_data, **(user_input or {})}
+        current_username = shown.get(CONF_WEB_USERNAME, "")
+        current_version = shown.get(CONF_WEB_LOGIN_VERSION, DEFAULT_WEB_LOGIN_VERSION)
+        if current_version not in WEB_LOGIN_VERSION_OPTIONS:
+            current_version = DEFAULT_WEB_LOGIN_VERSION
         return self.async_show_form(
             step_id="web_credentials",
             data_schema=vol.Schema(
                 {
                     vol.Optional(CONF_WEB_USERNAME, default=current_username): str,
                     vol.Optional(CONF_WEB_PASSWORD, default=""): str,
+                    vol.Optional(
+                        CONF_WEB_LOGIN_VERSION, default=current_version
+                    ): SelectSelector(
+                        SelectSelectorConfig(
+                            options=list(WEB_LOGIN_VERSION_OPTIONS),
+                            mode=SelectSelectorMode.DROPDOWN,
+                            translation_key=CONF_WEB_LOGIN_VERSION,
+                        )
+                    ),
                 }
             ),
             errors=errors,

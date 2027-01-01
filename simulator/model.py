@@ -282,6 +282,13 @@ class InverterModel:
     # ``schedule_v1_accepted=False`` serves no v1 endpoint at all (HTTP 404).
     schedule_v0_accepted: bool = True
     schedule_v1_accepted: bool = True
+    # Which web portal logins know the account.  FoxESS has two: v1
+    # (``/basic/v0/user/login``) and v2 (``/foxess/biz/auth/login``).  A login
+    # that does not know the account returns errno 41030.
+    web_login_v1_accepted: bool = True
+    web_login_v2_accepted: bool = True
+    # The version ("v1"/"v2") of every web login attempt, in order.
+    web_login_attempts: list[str] = field(default_factory=list)
     # The version ("v0"/"v1") of every *accepted* schedule write, in order.
     schedule_write_versions: list[str] = field(default_factory=list)
     # The version of every write *refused* for its version (v0 on a device
@@ -1089,6 +1096,7 @@ class InverterModel:
             "device_list_omits_station": self.device_list_omits_station,
             "device_detail_omits_station": self.device_detail_omits_station,
             "fd_pwr_max_w": self.fd_pwr_limit_w(),
+            "web_login_attempts": list(self.web_login_attempts),
             "schedule_write_versions": list(self.schedule_write_versions),
             "schedule_rejected_versions": list(self.schedule_rejected_versions),
             "soc": round(self.soc, 2),

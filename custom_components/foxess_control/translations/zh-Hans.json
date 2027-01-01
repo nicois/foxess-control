@@ -360,7 +360,11 @@
         "description": "Provide your FoxESS Cloud web login for ~5-second real-time data during forced discharge. This reduces the risk of accidental grid import from load spikes. Leave blank to use standard 5-minute polling. You may enter your password or its MD5 hash.",
         "data": {
           "web_username": "Web Username",
-          "web_password": "Web Password (or MD5 hash)"
+          "web_password": "Web Password (or MD5 hash)",
+          "web_login_version": "网页登录"
+        },
+        "data_description": {
+          "web_login_version": "自动(推荐)会先尝试原有登录方式;如果 FoxESS 在该方式中找不到用户名,则改用 v2 登录。选择 v1 或 v2 可始终使用同一种方式。"
         }
       },
       "local": {
@@ -550,6 +554,13 @@
         "auto": "自动（v0，被拒时改用 v1）",
         "v0": "v0",
         "v1": "v1"
+      }
+    },
+    "web_login_version": {
+      "options": {
+        "auto": "自动(先 v1,后 v2)",
+        "v1": "v1",
+        "v2": "v2"
       }
     }
   }

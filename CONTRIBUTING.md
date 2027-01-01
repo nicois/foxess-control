@@ -69,7 +69,8 @@ The simulator (`simulator/`) is a standalone aiohttp server that emulates the Fo
 | `/op/v0/plant/list` | Plants on the account |
 | `/op/v0/plant/detail` | One plant and its inverter modules |
 | `/dew/v0/wsmaitian` | WebSocket real-time stream |
-| `/c/v0/user/login` | Web portal auth |
+| `/basic/v0/user/login` | Web portal auth (v1 login) |
+| `/foxess/biz/auth/login` | Web portal auth (v2 login) |
 | `/sim/set` | Backchannel: set inverter state |
 | `/sim/fault` | Backchannel: inject faults |
 | `/sim/clear_fault` | Backchannel: clear injected faults |
