@@ -702,7 +702,7 @@ missing locale key leaves the user looking at the raw key name.
 isolation per checkout and run), C-020 (observability)
 **Source**: `tests/test_e2e_page_fixture.py` (15 tests),
 `tests/test_e2e_lovelace_panel_load_error.py` (11),
-`tests/test_e2e_container_isolation.py` (29),
+`tests/test_e2e_container_isolation.py` (32),
 `tests/test_soak_results_db.py::TestSaveRunViolationPersistence` (2)
 
 Unit tests that guard the *test infrastructure itself* — helpers

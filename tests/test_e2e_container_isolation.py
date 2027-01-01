@@ -65,8 +65,10 @@ import re
 import socket
 import subprocess
 import sys
+import tempfile
 from collections import Counter
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -438,6 +440,25 @@ class TestPortAllocationCollisionProof:
             got = [alloc() for _ in range(20)]
         assert taken not in got, f"allocator returned bound port {taken}"
 
+    @pytest.mark.skipif(
+        not Path("/proc/sys/net/ipv4/ip_local_port_range").exists(),
+        reason="reads the Linux ephemeral port range",
+    )
+    def test_never_a_port_the_kernel_gives_to_outgoing_connections(self) -> None:
+        """Else any client on the host can take it before podman binds it.
+
+        Reproduced 2027-01-01: with the probed port in use as the source
+        port of an outgoing connection, or in TIME_WAIT after one,
+        ``podman run -p`` exits 126 with "Address already in use".
+        """
+        alloc = _require("allocate_free_port")
+        low, high = map(
+            int,
+            Path("/proc/sys/net/ipv4/ip_local_port_range").read_text().split(),
+        )
+        got = [alloc() for _ in range(20)]
+        assert not [port for port in got if low <= port <= high]
+
     def test_repeated_allocation_is_distinct(self) -> None:
         alloc = _require("allocate_free_port")
         got = [alloc() for _ in range(20)]
@@ -501,3 +522,31 @@ class TestPortAllocationCollisionProof:
                         p.stdin.close()
                 for p in procs:
                     p.wait(timeout=60)
+
+
+class TestContainerStartFailure:
+    """A container that did not start is reported at once, with the reason."""
+
+    @staticmethod
+    def _wait(script: str, *, timeout_s: float) -> None:
+        wait = _require("wait_for_container")
+        never_ready = SimpleNamespace(is_ready=lambda: False)
+        with tempfile.TemporaryFile() as output:
+            proc = subprocess.Popen(
+                [sys.executable, "-c", script], stdout=output, stderr=output
+            )
+            try:
+                wait(never_ready, proc, output, timeout_s=timeout_s)
+            finally:
+                proc.kill()
+                proc.wait(timeout=5)
+
+    def test_exit_is_reported_with_its_output(self) -> None:
+        script = "import sys; print('Address already in use', file=sys.stderr); "
+        with pytest.raises(RuntimeError, match=r"code 126(.|\n)*already in use"):
+            self._wait(script + "sys.exit(126)", timeout_s=60)
+
+    def test_timeout_includes_the_log(self) -> None:
+        script = "import time; print('still starting', flush=True); time.sleep(60)"
+        with pytest.raises(TimeoutError, match=r"not become ready(.|\n)*still start"):
+            self._wait(script, timeout_s=3)
