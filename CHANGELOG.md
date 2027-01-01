@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.23.1
+
+### Fixed
+- **A schedule group you switched off now always stays off (issue #31).** If you switched a group off after its window had ended for the day, or Home Assistant first saw it off at that time, starting or ending a session or clearing one kind of override switched it back on, and it ran again the next day. The integration wrongly assumed that FoxESS switches groups off after their window. Groups are now written back as they were read. If a group you had switched off is on again, switch it off once more after updating.
+
 ## 1.0.23
 
 Consolidates the 1.0.23-beta.2 … beta.8 pre-releases (beta.1 and beta.7 were not published). Headline: schedules you make in the FoxESS app are left alone, discharge stays above the house load, Self Use keeps your Min SoC on grid, live data comes from the right inverter and the right grid direction, the regular data poll keeps running while live data stalls, and a window already over today means tomorrow.
