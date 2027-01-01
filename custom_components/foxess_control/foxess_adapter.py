@@ -452,7 +452,6 @@ def _merge_with_existing(
         if group.get("workMode") == WorkMode.SELF_USE.value:
             _LOGGER.debug("Dropping SelfUse baseline group")
             continue
-        group["enable"] = inverter.ledger.enable_for(raw_group)
         if _groups_overlap(group, new_group):
             if force:
                 _LOGGER.debug(
@@ -537,9 +536,7 @@ def _remove_mode_from_schedule(
         if raw_group.get("workMode") == mode.value and inverter.ledger.owns(raw_group):
             removed += 1
             continue
-        group = _sanitize_group(raw_group)
-        group["enable"] = inverter.ledger.enable_for(raw_group)
-        kept.append(group)
+        kept.append(_sanitize_group(raw_group))
     if kept and not removed:
         _LOGGER.debug("No %s group of ours on the inverter", mode.value)
     elif kept:

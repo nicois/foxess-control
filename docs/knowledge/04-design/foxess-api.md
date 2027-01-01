@@ -118,25 +118,26 @@ session, removed at teardown, or swept at startup. Every other group is
 kept, conflicts if it overlaps a new window, and is listed in the
 `unowned_schedule_groups` repair at startup. `clear_overrides` and
 `replace_conflicts` are explicit, so they still remove any group.
-A disabled group is written back enabled only if its window ended
-between it last being seen on and first being seen off.
+A disabled group is written back disabled.
 **Context**: Issues #47 and #31. Groups were matched by work mode alone,
 so startup deleted app-made schedules and sessions deleted or enabled the
 user's groups. One user woke to a flat battery and peak-rate import.
 **Rationale**: The schedule format has no owner field, so a separate
 record is the only evidence. It holds the window *as written*, because
-C-027 makes that differ from the session's. FoxESS itself switches a group
-off after its daily window, so "off" alone does not say who did it.
+C-027 makes that differ from the session's. A group applies every day until
+it is changed, so one that is off was switched off by somebody.
 **Priority served**: P-002 (Respect minimum state of charge), P-005
 (Operational transparency)
 **Trades against**: P-003 marginally: an overlapping user group now stops
 a session from starting instead of being replaced
 **Classification**: safety
-**Known limits**: A disabled group first seen after its window has passed
-is assumed to be FoxESS's doing until its next window shows otherwise. A
-user's change made while Home Assistant is down can be misread the same way.
-During a session, its cached copy of the schedule is rewritten on each power
-change, so edits made in the app meanwhile are lost.
+**Known limits**: During a session, its cached copy of the schedule is
+rewritten on each power change, so edits made in the app meanwhile are lost.
+**Corrected** in 1.0.23.1 (owner, 2026-12-30): before that a group whose window
+had ended for the day was written back enabled, in the belief that FoxESS
+switches groups off after their window. It does not; the belief came from a
+guess in a commit message (76331d5), and it switched on windows the user had
+turned off.
 **Alternatives considered**:
 - Report instead of delete, without a record: rejected; our own leftovers
   (issue #11) would then never be removed.
