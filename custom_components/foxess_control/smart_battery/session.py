@@ -6,8 +6,10 @@ brand integration creates its own store with a domain-specific key.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import TYPE_CHECKING, Any
+from weakref import WeakKeyDictionary
 
 from .const import DEFAULT_API_MIN_SOC
 
@@ -21,6 +23,17 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 _SAVE_DELAY = 60
+
+_store_locks: WeakKeyDictionary[Any, asyncio.Lock] = WeakKeyDictionary()
+
+
+def store_lock(store: Any) -> asyncio.Lock:
+    """Hold this from loading *store* until the changed data is saved.
+
+    The store keeps several things under separate keys.  Saves that overlap
+    load the same copy, and the last to finish would undo the others.
+    """
+    return _store_locks.setdefault(store, asyncio.Lock())
 
 
 async def load_taper_profile(
@@ -52,9 +65,10 @@ async def save_session(
     """
     if store is None:
         return
-    stored: dict[str, Any] = await store.async_load() or {}
-    stored[key] = data
-    store.async_delay_save(lambda: stored, _SAVE_DELAY)
+    async with store_lock(store):
+        stored: dict[str, Any] = await store.async_load() or {}
+        stored[key] = data
+        store.async_delay_save(lambda: stored, _SAVE_DELAY)
 
 
 async def clear_stored_session(
@@ -64,10 +78,11 @@ async def clear_stored_session(
     """Remove a smart session from storage."""
     if store is None:
         return
-    stored: dict[str, Any] = await store.async_load() or {}
-    if key in stored:
-        del stored[key]
-        await store.async_save(stored)
+    async with store_lock(store):
+        stored: dict[str, Any] = await store.async_load() or {}
+        if key in stored:
+            del stored[key]
+            await store.async_save(stored)
 
 
 def _serialise_groups(groups: list[dict[str, Any]] | None) -> list[dict[str, Any]]:

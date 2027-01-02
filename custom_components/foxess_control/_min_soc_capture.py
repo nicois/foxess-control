@@ -72,6 +72,7 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from .foxess import WorkMode
+from .smart_battery.session import store_lock
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -152,9 +153,10 @@ async def _save_captured_min_soc(hass: HomeAssistant, value: int) -> None:
     store = _dd(hass).store
     if store is None:
         return
-    stored: dict[str, Any] = await store.async_load() or {}
-    stored[_STORE_KEY] = value
-    await store.async_save(stored)
+    async with store_lock(store):
+        stored: dict[str, Any] = await store.async_load() or {}
+        stored[_STORE_KEY] = value
+        await store.async_save(stored)
 
 
 async def restore_min_soc_on_grid(

@@ -220,6 +220,7 @@ from .smart_battery.session import (
 from .smart_battery.session import (
     session_data_from_discharge_state as _session_data_from_discharge_state,
 )
+from .smart_battery.session import store_lock
 from .smart_battery.taper import TaperProfile as _TaperProfile
 
 if TYPE_CHECKING:
@@ -776,7 +777,13 @@ async def _recover_sessions(
             changed = True
 
     if changed:
-        await store.async_save(stored)
+        # Recovery took API calls: drop what it discarded from today's copy.
+        async with store_lock(store):
+            current: dict[str, Any] = await store.async_load() or {}
+            for key in ("smart_charge", "smart_discharge"):
+                if key not in stored:
+                    current.pop(key, None)
+            await store.async_save(current)
 
 
 # -- WebSocket API for Lovelace cards ----------------------------------------
@@ -1465,8 +1472,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             if reset_reason is not None:
                 _LOGGER.warning("Taper profile %s; resetting to empty", reset_reason)
                 profile = _TaperProfile()
-                stored.pop("taper_profile", None)
-                await store.async_save(stored)
+                async with store_lock(store):
+                    stored = await store.async_load() or {}
+                    stored.pop("taper_profile", None)
+                    await store.async_save(stored)
         except Exception:
             _LOGGER.debug("Could not load taper profile from storage", exc_info=True)
             profile = _TaperProfile()
@@ -1884,9 +1893,10 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await _persist_active_sessions(hass)
         store: Store[dict[str, Any]] | None = dd.store
         if store is not None:
-            stored = await store.async_load() or {}
-            if stored:
-                await store.async_save(stored)
+            async with store_lock(store):
+                stored = await store.async_load() or {}
+                if stored:
+                    await store.async_save(stored)
         # Preserve persisted sessions so recovery works after options reload
         ws_stop = _cancel_smart_discharge(hass, clear_storage=False)
         if ws_stop is not None:

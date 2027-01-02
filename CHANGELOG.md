@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **Things saved at the same moment no longer overwrite each other.** The learned battery profile, the running session and the captured Min SoC share one file. When two were saved at once, one could be lost, for example the latest reading of what the battery accepts.
+
 ## 1.0.24-beta.8
 
 ### Changed

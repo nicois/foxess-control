@@ -907,3 +907,4 @@ files verify operational correctness, display logic, and setup plumbing.
 | `test_cold_battery.py` (11 tests) | Planning and learning with a cold battery (issue #70, D-079) |
 | `test_charge_redefer_margin.py` (3 tests) | A running charge pauses only when well ahead; replays a real session that kept restarting (D-080) |
 | `test_near_full_taper.py` (14 tests) | The assumed slowdown near full, how real readings replace it, and that it stays at the finish (D-081) |
+| `test_store_updates.py` (4 tests) | Simultaneous saves to the session Store keep everything, on Home Assistant's own Store |

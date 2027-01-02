@@ -58,6 +58,7 @@ from .session import (
     save_session,
     session_data_from_charge_state,
     session_data_from_discharge_state,
+    store_lock,
 )
 from .taper import MIN_REQUESTED_W
 
@@ -617,9 +618,10 @@ async def _save_taper_profile(
     store = _get_store(hass, domain)
     if store is None:
         return
-    stored: dict[str, Any] = await store.async_load() or {}
-    stored["taper_profile"] = profile.to_dict()
-    await store.async_save(stored)
+    async with store_lock(store):
+        stored: dict[str, Any] = await store.async_load() or {}
+        stored["taper_profile"] = profile.to_dict()
+        await store.async_save(stored)
 
 
 TEMP_STABILITY_SECONDS = 600  # 10 minutes

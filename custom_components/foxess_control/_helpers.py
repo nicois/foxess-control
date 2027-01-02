@@ -29,6 +29,7 @@ from .smart_battery.session import (
 from .smart_battery.session import (
     save_session as _sb_save_session,
 )
+from .smart_battery.session import store_lock
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
@@ -339,9 +340,10 @@ async def _save_taper_profile(hass: HomeAssistant, profile: _TaperProfile) -> No
     store: Store[dict[str, Any]] | None = _dd(hass).store
     if store is None:
         return
-    stored: dict[str, Any] = await store.async_load() or {}
-    stored["taper_profile"] = profile.to_dict()
-    await store.async_save(stored)
+    async with store_lock(store):
+        stored: dict[str, Any] = await store.async_load() or {}
+        stored["taper_profile"] = profile.to_dict()
+        await store.async_save(stored)
 
 
 # ---------------------------------------------------------------------------
