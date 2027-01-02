@@ -19,7 +19,7 @@ implement and test against.
 | §2 Write-budget visibility | Delivered in v0.2.0; a token bucket (`recharge_s`) since v0.6.0 |
 | §3 Conditional schedule write | Delivered in v0.12.0-rc.2 |
 | §4 Maximum schedule power | Delivered in v0.12.0-rc.3, for the KH10; other models as their values are confirmed |
-| §5 The battery's own energy totals | Delivered in v0.12.0-rc.9 |
+| §5 The battery's own energy totals | Delivered in v0.12.0 (first in rc.9) |
 
 Units follow the existing API: watts as integers. New energy fields are
 kWh (see §1).
@@ -173,9 +173,11 @@ figure as the `fdpwr` maximum in `/op/v3/device/scheduler/get`
 
 ## 5. The battery's own energy totals (delivered)
 
-Delivered in v0.12.0-rc.9 as requested below. On a live KH10 on 2027-01-02
-the gateway read 7646.6 kWh in and 7185.1 out at 23:17; the cloud had 7646.6
-and 7184.3 at 22:02, with the battery discharging slowly in between.
+Delivered in v0.12.0 (first in rc.9) as requested below, and all three
+acceptance checks pass. On a live KH10 on 2027-01-02 the gateway and the cloud
+read the same 22:42:55 AEDT snapshot as 7646.6 kWh in and 7184.7 out. That
+confirms the 0.1 kWh unit and the 32-bit width, which the protocol profile now
+records.
 
 ### Why
 
