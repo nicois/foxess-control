@@ -196,9 +196,10 @@ which Home Assistant records as energy used.
 **Trades against**: none
 **Classification**: other
 **Known limits**: Cloud only; the local gateway and foxess_modbus sources do
-not supply them. The gateway's `/battery/full-charges` shows that it reads a
-BMS lifetime charge counter, in a unit it calls unsettled. That these are the battery's own (BMS) counters is inferred
-from their names and from `energyThroughput` being their sum.
+not supply them. The gateway receives the same counters and could
+(`docs/api/foxess-local-gateway-requirements.md` §5). That these are the
+battery's own (BMS) counters is inferred from their names, from
+`energyThroughput` being their sum, and from that snapshot data.
 **Traces**: C-041; `tests/test_pv_energy_sensor.py`
 
 ### D-078: The account's region is chosen at setup

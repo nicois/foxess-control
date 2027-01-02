@@ -1,8 +1,8 @@
 ---
 project: FoxESS Control
 audience: foxess-local gateway developers
-status: delivered (§1-§4)
-written: 2026-11-19, updated 2026-12-30
+status: delivered (§1-§4), requested (§5)
+written: 2026-11-19, updated 2027-01-02
 against: foxess-local v0.12.0-rc.3, /api/v1/openapi.yaml 1.0.0
 ---
 
@@ -19,6 +19,7 @@ implement and test against.
 | §2 Write-budget visibility | Delivered in v0.2.0; a token bucket (`recharge_s`) since v0.6.0 |
 | §3 Conditional schedule write | Delivered in v0.12.0-rc.2 |
 | §4 Maximum schedule power | Delivered in v0.12.0-rc.3, for the KH10; other models as their values are confirmed |
+| §5 The battery's own energy totals | **Requested 2027-01-02** |
 
 Units follow the existing API: watts as integers. New energy fields are
 kWh (see §1).
@@ -55,7 +56,8 @@ Plus `energy.as_of` (date-time): when the counters were last read.
 ### Contract
 
 1. **Source.** Prefer the inverter's own lifetime-total registers, so
-   the values match the FoxESS app and survive gateway restarts. If the
+   the values survive gateway restarts. (The battery ones do not match
+   FoxESS's energy page: see §5.) If the
    gateway integrates power for any field instead, it must persist the
    running total and say so per field. An `energy.sources` map
    (`register` | `integrated`) would do.
@@ -169,7 +171,84 @@ Still useful: values for more models. The FoxESS cloud declares the same
 figure as the `fdpwr` maximum in `/op/v3/device/scheduler/get`
 `properties`.
 
-## 5. Spec discrepancies noticed
+## 5. The battery's own energy totals (requested)
+
+### Why
+
+FoxESS keeps two pairs of lifetime battery counters, and they disagree.
+On a KH10 on 2027-01-02, in kWh:
+
+| Counter | Charged | Discharged | Returned |
+|---|---|---|---|
+| Inverter (`energy.battery_charge_kwh`, `battery_discharge_kwh`) | 7354.2 | 8319.2 | 113 %, impossible |
+| Battery (cloud `batChargeEnergyToTal`, `totalDischargeKW`) | 7646.6 | 7184.3 | 94 % |
+
+FoxESS's energy page shows the battery's pair. foxess-control has sensors
+for it (issue #19), which stay unavailable on the gateway because `State`
+has only the inverter's pair.
+
+### Source
+
+The gateway already receives both counters in the snapshot it decodes as
+`snap61`, about every 5 minutes: tag `187a`, which the protocol profile (§4)
+lists as "lifetime energy in / out, 0.1 kWh (unit a hypothesis)". The numbers
+below support that unit:
+
+| | `187a` in | `187a` out | Out / in |
+|---|---|---|---|
+| `internal/frame/testdata/slice/c2s.bin` (2026-11-05) | 6295.2 kWh | 5899.4 kWh | 93.7 % |
+| Cloud, 2027-01-02 | 7646.6 kWh | 7184.3 kWh | 94.0 % |
+
+The difference is 23 kWh in and 22 kWh out a day, normal use for this
+system. No snapshot and cloud reading from the same moment have been compared
+yet.
+
+**Read them as 32 bits**, little-endian: in at `[0:4]`, out at `[4:8]`. The
+profile has `u16` at `[0:2]` and `[4:6]`. At 0.1 kWh that wraps at 6553.6 kWh,
+which this battery has passed: 7646.6 kWh would read as 1093.0. The same
+fixture shows the width in the neighbouring tag `1879`, whose bytes
+`5d390200` and `43260200` have a non-zero high word.
+
+**`1879` is probably 0.1 Ah**, which the profile leaves open. Its discharge
+counter in the fixture is 140867. Read as 14086.7 Ah, that is 0.4188 kWh per
+Ah against `187a`; the cloud's `totalDischargeAh` of 17203.7 gives 0.4176
+against `totalDischargeKW`. Not needed here. It is not a source for these
+fields: kWh from it would be an estimate.
+
+### Fields
+
+In `State.energy`:
+
+| Field | Meaning | Cloud equivalent |
+|---|---|---|
+| `bms_charge_kwh` | Energy into the battery, by its own counter | `batChargeEnergyToTal` |
+| `bms_discharge_kwh` | Energy out of the battery, by its own counter | `totalDischargeKW` |
+| `bms_as_of` | When the snapshot carrying them arrived | |
+
+### Contract
+
+1. **Beside the existing pair, not instead of it.** Changing what
+   `battery_charge_kwh` reads would make every existing history jump.
+2. **Nulls.** `null` (not 0) until the first snapshot after a start, and on a
+   model or firmware without the tag. foxess-control treats an absent field
+   the same way, so older gateways keep working.
+3. **Own timestamp.** `energy.as_of` covers the 30 s register read; these
+   change about every 5 minutes.
+4. **Monotonic**, with the `counter-reset` event, as in §1.
+5. **Streaming** in the `snapshot` event, as the other `energy` fields.
+6. **`sources`**: `bms` for both. The spec's text for `register` says it
+   "matches the FoxESS app", which is not true of the battery pair.
+
+Battery throughput needs no field: it is the sum of the two.
+
+### Acceptance
+
+- The fixture above decodes to 6295.2 and 5899.4 kWh.
+- A synthetic tag with in = 76466 decodes to 7646.6 kWh, not 1093.0.
+- On a live KH10, both fields are within 1 kWh of the cloud's two variables
+  read within the same 5 minutes. This also settles the unit.
+
+## 6. Spec discrepancies noticed
 
 Noticed in v0.1.1, not blocking. These came up while mapping the live responses to the
 schema:
