@@ -6,6 +6,8 @@ import asyncio
 import hashlib
 import itertools
 import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -72,15 +74,62 @@ class TestEnsurePasswordHash:
 
 class TestGenerateSignature:
     def test_known_signature(self) -> None:
-        import custom_components.foxess_control.foxess.signature as sig_mod
-
-        # Reset the WASM singleton — prior tests' calls leave residual
-        # heap state that changes the output suffix.
-        sig_mod._engine = None
-        sig = sig_mod.generate_signature(
-            "/basic/v0/user/login", "", "en", "1776124242356"
+        from custom_components.foxess_control.foxess.signature import (
+            generate_signature,
         )
+
+        sig = generate_signature("/basic/v0/user/login", "", "en", "1776124242356")
         assert sig == "02ed69731394e020c1a7e28d56a51013.5245784"
+
+    @staticmethod
+    def _digest(*fields: str) -> str:
+        """The MD5 half of a signature, computed without the WASM module."""
+        return hashlib.md5(r"\r\n".join(fields).encode()).hexdigest()
+
+    def test_signing_never_runs_out_of_memory(self) -> None:
+        """Issue #72: signing failed for good after about 10,700 calls."""
+        from custom_components.foxess_control.foxess.signature import (
+            generate_signature,
+        )
+
+        args = ("/basic/v0/user/login", "", "en", "1776124242356")
+        for _ in range(12_000):
+            sig = generate_signature(*args)
+        assert sig == "02ed69731394e020c1a7e28d56a51013.5245784"
+
+    def test_signing_from_several_threads(self) -> None:
+        """Requests are signed in executor threads, so calls can overlap."""
+        from custom_components.foxess_control.foxess.signature import (
+            generate_signature,
+        )
+
+        start = threading.Barrier(4)
+
+        def sign(worker: int) -> list[tuple[str, str]]:
+            start.wait()
+            results = []
+            for i in range(300):
+                args = (f"/path/{worker}", "t" * 36, "en", str(1776124242356 + i))
+                digest = generate_signature(*args).split(".")[0]
+                results.append((digest, self._digest(*args)))
+            return results
+
+        with ThreadPoolExecutor(4) as pool:
+            pairs = [pair for r in pool.map(sign, range(4)) for pair in r]
+        assert [p for p in pairs if p[0] != p[1]] == []
+
+    def test_long_token(self) -> None:
+        """Long inputs make the module copy memory through the host.
+
+        The module itself accepts about 1 KB in total.
+        """
+        from custom_components.foxess_control.foxess.signature import (
+            generate_signature,
+        )
+
+        token = "".join(chr(ord("a") + i % 26) for i in range(900))
+        args = ("/basic/v0/user/login", token, "en", "1776124242356")
+        assert generate_signature(*args).split(".")[0] == self._digest(*args)
 
     def test_different_timestamp_gives_different_signature(self) -> None:
         from custom_components.foxess_control.foxess.signature import (

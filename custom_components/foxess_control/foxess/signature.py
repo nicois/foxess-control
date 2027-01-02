@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import ctypes
 import logging
+import threading
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -56,24 +57,27 @@ class _SignatureEngine:
             "emscripten_memcpy_big",
             wasmtime.FuncType([wasmtime.ValType.i32()] * 3, [wasmtime.ValType.i32()]),
             _memcpy_big,
+            access_caller=True,
         )
         linker.define_func(
             "env",
             "emscripten_resize_heap",
             wasmtime.FuncType([wasmtime.ValType.i32()], [wasmtime.ValType.i32()]),
-            lambda _caller, _size: 0,
+            # The module's memory has a fixed size, so it can never grow.
+            lambda _size: 0,
         )
         linker.define_func(
             "env",
             "setTempRet0",
             wasmtime.FuncType([wasmtime.ValType.i32()], []),
-            lambda _caller, _val: None,
+            lambda _val: None,
         )
 
         instance = linker.instantiate(self._store, module)
         exports = instance.exports(self._store)
         self._memory = exports["memory"]
         self._begin_sig = exports["begin_signature"]
+        self._end_sig = exports["end_signature"]
         self._stack_save = exports["stackSave"]
         self._stack_restore = exports["stackRestore"]
         self._stack_alloc = exports["stackAlloc"]
@@ -114,13 +118,20 @@ class _SignatureEngine:
                 self._write_string(lang),
                 self._write_string(timestamp),
             )
-            return self._read_string(result_ptr)
+            signature = self._read_string(result_ptr)
+            # Frees the result. Without this every call uses up a little of
+            # the module's memory until signing fails for good (issue #72).
+            self._end_sig(self._store, result_ptr)
+            return signature
         finally:
             self._stack_restore(self._store, sp)
 
 
 # Module-level singleton — loaded once per process.
 _engine: _SignatureEngine | None = None
+# Requests are signed in executor threads, and overlapping calls on the one
+# engine corrupt each other's signatures.
+_engine_lock = threading.Lock()
 
 
 def generate_signature(url: str, token: str, lang: str, timestamp: str) -> str:
@@ -129,6 +140,7 @@ def generate_signature(url: str, token: str, lang: str, timestamp: str) -> str:
     Parameters match the JS call: ``getSignature(url, token, lang, timestamp)``.
     """
     global _engine  # noqa: PLW0603
-    if _engine is None:
-        _engine = _SignatureEngine()
-    return _engine.generate(url, token, lang, timestamp)
+    with _engine_lock:
+        if _engine is None:
+            _engine = _SignatureEngine()
+        return _engine.generate(url, token, lang, timestamp)

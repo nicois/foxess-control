@@ -77,9 +77,6 @@ def test_generate_signature_still_works_when_wasmtime_present() -> None:
     """
     import custom_components.foxess_control.foxess.signature as sig_mod
 
-    # Reset the singleton so heap state is fresh (matches the existing
-    # known-signature test's requirement).
-    sig_mod._engine = None
     sig = sig_mod.generate_signature("/basic/v0/user/login", "", "en", "1776124242356")
     assert sig == "02ed69731394e020c1a7e28d56a51013.5245784"
 

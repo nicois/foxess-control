@@ -62,13 +62,15 @@ The Python wrapper (`foxess/signature.py`) does three things:
    e.g. 32-bit ARM) out of the integration's import path, so the integration
    still loads and appears in HA's "Add Integration" list even where wasmtime
    is unavailable.
-2. **Bridges Python strings into WASM memory** — writes UTF-8 bytes into the WASM linear memory, calls the exported `begin_signature` function, and reads the result back
+2. **Bridges Python strings into WASM memory** — writes UTF-8 bytes into the WASM linear memory, calls the exported `begin_signature` function, and reads the result back. It then calls `end_signature`, which frees the result; the module's memory has a fixed size, so without this signing fails for good after about 10,700 calls
 3. **Manages the WASM stack** — saves and restores the stack pointer around each call to prevent memory leaks
+
+Calls are made one at a time, behind a lock: requests are signed in executor threads, and overlapping calls on one module instance corrupt each other's signatures.
 
 Because the WASM module was compiled with Emscripten, the wrapper also provides three Emscripten runtime functions that the module expects to exist:
 
 - `emscripten_memcpy_big` — large memory copy
-- `emscripten_resize_heap` — heap growth (stubbed to no-op; the default heap is sufficient)
+- `emscripten_resize_heap` — heap growth (always refused; the module's memory has a fixed size)
 - `setTempRet0` — temporary return register (stubbed)
 
 ## When is the signature used?

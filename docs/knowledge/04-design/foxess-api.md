@@ -44,7 +44,9 @@ FoxESS web portal JavaScript) for request signing, loaded via `wasmtime`.
 header. The algorithm is obfuscated in the portal's JavaScript.
 **Rationale**: WASM is the only reliable way to reproduce the exact
 signature algorithm. Pure Python re-implementation would be fragile
-against portal updates.
+against portal updates. One module instance is shared by the whole
+process, so each result is freed with `end_signature` and calls are
+serialised by a lock (issue #72).
 **Priority served**: P-003 (Meet the user's energy target)
 **Trades against**: none
 **Classification**: other
