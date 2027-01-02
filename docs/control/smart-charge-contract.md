@@ -371,11 +371,12 @@ stayed in self-use for the whole window (issue #32).
 If `charging_started == True`, **also** compute `deferred_start`
 again from the current SoC. Solar arriving on top of grid charge
 pushes SoC ahead of where the pacing algorithm expected. If the
-just-computed `deferred_start` is still in the future:
+just-computed `deferred_start` is at least 15 minutes away, and enough
+control writes remain to resume (D-080):
 
 ```
 deferred = calculate_deferred_start(current_soc, target_soc, …)
-if now < deferred:
+if deferred - now >= 15 min and writes_left > WRITE_RESERVE:
     log: "ahead of schedule, re-deferring until ~HH:MM"
     adapter.remove_override(FORCE_CHARGE)        # back to self-use
     charging_started        = False

@@ -905,3 +905,4 @@ files verify operational correctness, display logic, and setup plumbing.
 | `test_work_mode_scheduler_off.py` (12 tests) | Work mode while Mode Scheduler is off (issue #20, D-077) |
 | `test_cloud_region.py` (11 tests) | Regional portal address, throttle, setup and translations (issue #46, D-078) |
 | `test_cold_battery.py` (11 tests) | Planning and learning with a cold battery (issue #70, D-079) |
+| `test_charge_redefer_margin.py` (3 tests) | A running charge pauses only when well ahead; replays a real session that kept restarting (D-080) |

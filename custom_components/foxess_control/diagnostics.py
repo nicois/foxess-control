@@ -261,11 +261,18 @@ def _schedule_section(
     identify which parameter a device objects to, which errno 40257 itself
     never says (issue #17, C-020 / C-026).
     """
+    from .local_backend import LocalScheduleBackend
+
     if entity_mode:
         return "n/a (entity mode)"
+    groups = getattr(domain_data, "last_schedule_snapshot", None)
+    as_of = getattr(domain_data, "last_schedule_snapshot_at", None)
+    if isinstance(inverter, LocalScheduleBackend):
+        # The gateway reports its table as it changes; the startup one is old.
+        groups, as_of = inverter.schedule_snapshot()
     return {
-        "as_of": getattr(domain_data, "last_schedule_snapshot_at", None),
-        "groups": getattr(domain_data, "last_schedule_snapshot", None),
+        "as_of": as_of,
+        "groups": groups,
         "reconcile": getattr(domain_data, "last_schedule_reconcile", None),
         "last_write_failure": getattr(inverter, "last_write_failure", None),
         "last_write_ok_at": getattr(inverter, "last_write_ok_at", None),

@@ -32,6 +32,7 @@ from .algorithms import (
     should_suspend_discharge,
 )
 from .const import (
+    CHARGE_REDEFER_MARGIN_MINUTES,
     CIRCUIT_BREAKER_TICKS_BEFORE_ABORT,
     DEFAULT_EXPORT_LIMIT_MIN_CHANGE,
     DEFAULT_MIN_POWER_CHANGE,
@@ -1207,7 +1208,12 @@ def setup_smart_charge_listeners(
                 bms_temp_c=bms_temp,
             )
         )
-        if now_dt < deferred:
+        # Well ahead, or it would pause and resume with every 1 % of SoC; and
+        # not with the last writes, or resuming would have to wait (D-080).
+        ahead = deferred - now_dt
+        if ahead >= datetime.timedelta(
+            minutes=CHARGE_REDEFER_MARGIN_MINUTES
+        ) and _may_write(adapter, cur_state, WRITE_RESERVE):
             _LOGGER.info(
                 "Smart charge: ahead of schedule (SoC=%.1f%%), "
                 "re-deferring until ~%02d:%02d",

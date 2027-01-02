@@ -92,6 +92,10 @@ WRITE_RESERVE = 2
 # into the reserve as long as one write is left to end the session with.
 WRITE_RESERVE_TEARDOWN = 1
 
+# A running charge pauses only when this far ahead of schedule (D-080).  At the
+# deadline itself, 1 % of SoC decided between charging and pausing.
+CHARGE_REDEFER_MARGIN_MINUTES = 15
+
 # --- Algorithm tuning ---
 MIN_CHARGE_POWER_W = 100
 MIN_DISCHARGE_POWER_W = 100

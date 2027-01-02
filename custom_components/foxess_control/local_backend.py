@@ -156,6 +156,8 @@ class LocalScheduleBackend:
         self.sn = serial
         self.ledger = ScheduleLedger()
         self.last_write_failure: dict[str, Any] | None = None
+        self.last_write_ok_at: str | None = None
+        self._groups_at: str | None = None
         self._lock = asyncio.Lock()
         self._supported = False
         self._identity: dict[str, Any] = {}
@@ -169,7 +171,7 @@ class LocalScheduleBackend:
         self._identity = state.get("identity") or {}
         schedule = state.get("schedule")
         if schedule and "revision" in schedule:
-            self._groups = groups_from_gateway(schedule)
+            self._hold(schedule)
         budget = (state.get("write_budget") or {}).get("schedule")
         if budget is None:
             self._budget = None
@@ -179,6 +181,16 @@ class LocalScheduleBackend:
             remaining=int(budget["remaining"]),
             next_free_at=datetime.datetime.fromisoformat(free_at) if free_at else None,
         )
+
+    def _hold(self, schedule: dict[str, Any]) -> None:
+        self._groups = groups_from_gateway(schedule)
+        self._groups_at = datetime.datetime.now(datetime.UTC).isoformat(
+            timespec="seconds"
+        )
+
+    def schedule_snapshot(self) -> tuple[Groups, str | None]:
+        """The table the gateway last reported, and when, for diagnostics."""
+        return self._groups, self._groups_at
 
     @property
     def device_type(self) -> str | None:
@@ -443,7 +455,8 @@ class LocalScheduleBackend:
                 self._spend()
                 if not on:
                     self.ledger.scheduler_turned_on = False
-                self._groups = groups_from_gateway(answer)
+                self._hold(answer)
+                self.last_write_ok_at = self._groups_at
                 self.ledger.observe(self._groups)
                 return self._groups
 

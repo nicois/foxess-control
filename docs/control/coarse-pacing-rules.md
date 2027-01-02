@@ -408,7 +408,9 @@ P-003/P-004 not P-001). The HA integration accordingly never paid
 for sub-5-minute charge ticks, so the SaaS inherits the same risk
 profile.
 
-**Cite**: D-043. Unchanged.
+The pause needs a 15-minute lead (D-080), which is three of these ticks.
+
+**Cite**: D-043, D-080. Unchanged.
 
 ### 4.6 Existing HA fail-safes a SaaS port inherits
 

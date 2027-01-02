@@ -160,6 +160,26 @@ software complement); D-006 (trajectory tracking still applies after
 re-deferral);
 `tests/test_smart_battery_algorithms.py::TestCalculateChargePower`
 
+### D-080: Re-defer only when well ahead, and never with the last writes
+**Decision**: The D-043 pause needs the deferred start to be at least 15
+minutes away (`CHARGE_REDEFER_MARGIN_MINUTES`) and, where writes are
+rationed, more than `WRITE_RESERVE` writes left. Resuming is unchanged: at
+the deferred start itself.
+**Context**: 2027-01-02, KH10 with 42 kWh on a local gateway. One percent of
+SoC moves the deferred start by 3 minutes there, so a charge near its deadline
+paused and resumed at least 9 times in 70 minutes. It used up the gateway's 10
+writes an hour; two resumes then waited 4 and 8 minutes for one, and the
+session ended at 96 % of a 100 % target.
+**Rationale**: Hysteresis is wider than one SoC step on any home battery. While
+slightly ahead, pacing (D-006) already lowers the power.
+**Priority served**: P-003 (Meet the user's energy target)
+**Trades against**: P-004: up to 15 minutes of grid charging that solar might
+have replaced
+**Classification**: pacing
+**Alternatives considered**: a minimum time between mode changes: still pauses
+for nothing, and delays a resume that is due
+**Traces**: D-043, D-076, C-020; `tests/test_charge_redefer_margin.py`
+
 ### D-055: Listener commits `deferred_start` for sensor stability
 
 **Decision**: The charge listener writes its tick-local

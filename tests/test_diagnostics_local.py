@@ -26,6 +26,7 @@ from custom_components.foxess_control.const import (
 )
 from custom_components.foxess_control.coordinator import FoxESSLocalCoordinator
 from custom_components.foxess_control.diagnostics import (
+    _schedule_section,
     async_get_config_entry_diagnostics,
 )
 from custom_components.foxess_control.domain_data import (
@@ -33,6 +34,7 @@ from custom_components.foxess_control.domain_data import (
     FoxESSEntryData,
 )
 from custom_components.foxess_control.foxess.local_client import FoxESSLocalClient
+from custom_components.foxess_control.local_backend import LocalScheduleBackend
 
 if TYPE_CHECKING:
     from tests.conftest import SimulatorHandle
@@ -154,3 +156,44 @@ class TestEnvironmentDataSource:
         download reported null; the coordinator writes ``_data_source``."""
         result = await _diagnostics(foxess_sim)
         assert result["environment"]["data_source"] == "local"
+
+
+class TestScheduleSection:
+    @pytest.mark.asyncio
+    async def test_shows_the_table_the_gateway_reported_last(
+        self, foxess_sim: SimulatorHandle
+    ) -> None:
+        """It showed the one read at startup, hours and several writes old."""
+        foxess_sim.set(
+            fuzzing=False,
+            local_gateway_token="fl_tok",
+            device_sn="KH10SERIAL0001",
+        )
+        async with aiohttp.ClientSession() as session:
+            client = FoxESSLocalClient(session, foxess_sim.url, "fl_tok")
+            backend = LocalScheduleBackend(MagicMock(), client, "KH10SERIAL0001")
+            dd = FoxESSControlData()
+            dd.last_schedule_snapshot = [{"workMode": "Backup"}]
+            dd.last_schedule_snapshot_at = "2026-01-01T00:00:00+00:00"
+            group = {
+                "enable": 1,
+                "startHour": 17,
+                "startMinute": 0,
+                "endHour": 19,
+                "endMinute": 0,
+                "workMode": "ForceDischarge",
+                "minSocOnGrid": 15,
+                "fdSoc": 20,
+                "fdPwr": 3000,
+            }
+            before = _schedule_section(dd, False, backend)
+            assert isinstance(before, dict)
+            assert before["last_write_ok_at"] is None
+            with patch("custom_components.foxess_control.local_backend.ir"):
+                await backend.async_place(group, force=False)
+            section = _schedule_section(dd, False, backend)
+        assert isinstance(section, dict)
+        assert "ForceDischarge" in [g["workMode"] for g in section["groups"]]
+        assert "Backup" not in [g["workMode"] for g in section["groups"]]
+        assert section["as_of"] > "2026-01-01T00:00:00+00:00"
+        assert section["last_write_ok_at"] is not None
