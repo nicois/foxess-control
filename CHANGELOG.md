@@ -3,7 +3,7 @@
 ## Unreleased
 
 ### Added
-- **Battery totals that match the FoxESS app (issue #19, FoxESS Cloud, thanks @megarch2021).** New sensors `sensor.foxess_battery_total_charge_energy` and `sensor.foxess_battery_total_discharge_energy`. The existing battery energy sensors use the inverter's own counters, which can be far off: on one KH10 they show more energy out of the battery than in. They are unchanged, so your history stays as it is. To use the new ones in the Energy dashboard, select them there.
+- **Battery totals that match FoxESS's energy page (issue #19, FoxESS Cloud, thanks @megarch2021).** New sensors `sensor.foxess_battery_total_charge_energy` and `sensor.foxess_battery_total_discharge_energy`. The existing battery energy sensors use the inverter's own counters, which can be far off: on one KH10 they show more energy out of the battery than in. They are unchanged, so your history stays as it is. To use the new ones in the Energy dashboard, select them there.
 
 ### Fixed
 - **The work mode is known when no schedule window is active (issue #26, FoxESS Cloud, thanks @ian246r).** After a timed action such as `backup` ended, `sensor.foxess_work_mode` could show "unknown" for hours. It now shows the inverter's own work mode, usually `SelfUse`.

@@ -568,7 +568,7 @@ POLLED_SENSOR_DESCRIPTIONS: list[_PolledSensorDescription] = [
         "mdi:battery-arrow-down",
         display_precision=2,
     ),
-    # The battery totals the FoxESS app shows (issue #19, D-082).
+    # The battery totals on FoxESS's energy page (issue #19, D-082).
     _PolledSensorDescription(
         "batChargeEnergyToTal",
         "Battery Total Charge Energy",

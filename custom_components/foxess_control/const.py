@@ -205,7 +205,7 @@ POLLED_VARIABLES = [
     "PVEnergyTotal",
     "chargeEnergyToTal",
     "dischargeEnergyToTal",
-    # The battery totals the FoxESS app shows.  The two above are the
+    # The battery totals on FoxESS's energy page.  The two above are the
     # inverter's counters, which can differ a lot (issue #19, D-082).
     "batChargeEnergyToTal",
     "totalDischargeKW",

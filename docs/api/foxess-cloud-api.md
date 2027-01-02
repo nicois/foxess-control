@@ -443,7 +443,7 @@ interval, or use the underlying meter's own statistics):
 | `PVEnergyTotal` | Lifetime **photovoltaic-only** yield — the genuine solar counter, and the correct HA Energy-dashboard *solar* source. Not reported by every model. |
 | `chargeEnergyToTal` | Lifetime **battery charge** energy *(note the `ToTal` capitalisation — a FoxESS API quirk, not a typo to "fix")* |
 | `dischargeEnergyToTal` | Lifetime **battery discharge** energy (everything the battery put out, into house load **and** export combined) |
-| `batChargeEnergyToTal`, `totalDischargeKW` | The **battery totals the FoxESS app shows**, in kWh despite the names. `batDischargeEnergyToTal` equals `totalDischargeKW`. The two `bat…` ones come as strings, without a unit. Their sum is `energyThroughput`. They can differ a lot from the two rows above: 7646.6 / 7184.3 against 7354.2 / 8319.2 on a KH10 (2027-01-02) |
+| `batChargeEnergyToTal`, `totalDischargeKW` | The **battery totals on FoxESS's energy page**, in kWh despite the names. Its battery overview page shows the two rows above instead. `batDischargeEnergyToTal` equals `totalDischargeKW`. The two `bat…` ones come as strings, without a unit. Their sum is `energyThroughput`. They can differ a lot from the two rows above: 7646.6 / 7184.3 against 7354.2 / 8319.2 on a KH10 (2027-01-02) |
 | `feedin` | Lifetime **grid feed-in (export)** energy — energy exported to the grid, i.e. discharge/solar **beyond** household self-consumption |
 | `gridConsumption` | Lifetime grid **import** energy |
 | `loads` | Lifetime house-load energy |

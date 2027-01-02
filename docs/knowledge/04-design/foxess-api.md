@@ -184,12 +184,12 @@ show. When a window ends, the mode can be unknown until the next poll if the
 device's own mode has not been read yet.
 **Traces**: C-020; `tests/test_work_mode_scheduler_off.py`
 
-### D-082: The app's battery totals are separate sensors
+### D-082: The energy page's battery totals are separate sensors
 **Decision**: `batChargeEnergyToTal` and `totalDischargeKW` get their own
 sensors. The sensors on `chargeEnergyToTal` and `dischargeEnergyToTal` stay.
 **Context**: Issue #19. On a KH10 the latter pair shows more energy out of the
 battery than in (7354 kWh in, 8319 out); the former shows 94 % returned and
-matches the app's energy page.
+matches FoxESS's energy page. Its battery overview page shows the latter.
 **Rationale**: Changing what a cumulative sensor reads makes its history jump,
 which Home Assistant records as energy used.
 **Priority served**: P-005 (Operational transparency)
