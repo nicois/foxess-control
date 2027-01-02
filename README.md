@@ -195,7 +195,7 @@ When the local backend is active:
 
 - **Data Freshness** reads `local`, and the cards show a **Local** badge. It goes stale after 3 minutes without an update (normally values arrive every ~5 s).
 - If the gateway reports the inverter offline, or its event stream goes silent for 20 seconds, values stop being presented as live. If the gateway itself is unreachable, the entities become unavailable rather than showing old numbers.
-- Lifetime energy sensors (feed-in, grid consumption, solar, battery charge/discharge, load, inverter output) come from the inverter's own counters via the gateway, so they match the FoxESS app.
+- Lifetime energy sensors (feed-in, grid consumption, solar, battery charge/discharge, load, inverter output) come from the inverter's own counters via the gateway. The battery ones can differ from FoxESS's energy page, whose battery totals the gateway does not provide.
 - **Download diagnostics** includes a `local_gateway` section: stream health, the gateway's identity and write support, its write budget, and whether its time zone matches Home Assistant's. A mismatch would shift every schedule window once control is available.
 
 ## Actions
