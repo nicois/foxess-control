@@ -195,7 +195,7 @@ When the local backend is active:
 
 - **Data Freshness** reads `local`, and the cards show a **Local** badge. It goes stale after 3 minutes without an update (normally values arrive every ~5 s).
 - If the gateway reports the inverter offline, or its event stream goes silent for 20 seconds, values stop being presented as live. If the gateway itself is unreachable, the entities become unavailable rather than showing old numbers.
-- Lifetime energy sensors (feed-in, grid consumption, solar, battery charge/discharge, load, inverter output) come from the inverter's own counters via the gateway. The battery ones can differ from FoxESS's energy page, whose battery totals the gateway does not provide.
+- Lifetime energy sensors (feed-in, grid consumption, solar, battery charge/discharge, load, inverter output) come from the inverter's own counters via the gateway. The battery ones can differ from FoxESS's energy page. The two *battery total* sensors match it, and need foxess-local v0.12.0-rc.9 or later; after a gateway restart they can be unavailable for about 5 minutes.
 - **Download diagnostics** includes a `local_gateway` section: stream health, the gateway's identity and write support, its write budget, and whether its time zone matches Home Assistant's. A mismatch would shift every schedule window once control is available.
 
 ## Actions
@@ -446,8 +446,8 @@ The integration polls inverter data at a configurable interval and creates the f
 | `sensor.foxess_inverter_output_energy` | Cumulative inverter AC **output** energy (lifetime) — includes battery discharge, so it rises overnight with no sun. Do **not** use it as an Energy-dashboard solar source. (Was `sensor.foxess_solar_generation_energy` / "Solar Generation Energy" before 1.0.22; existing installs keep the old entity ID.) | kWh |
 | `sensor.foxess_battery_charge_energy` | Cumulative battery charge energy (lifetime), from the inverter's counter | kWh |
 | `sensor.foxess_battery_discharge_energy` | Cumulative battery discharge energy (lifetime), from the inverter's counter, which can read much too high | kWh |
-| `sensor.foxess_battery_total_charge_energy` | Cumulative battery charge energy (lifetime), as FoxESS's energy page shows it (its battery page shows the inverter's counter). FoxESS Cloud only; unavailable on models that do not report it. | kWh |
-| `sensor.foxess_battery_total_discharge_energy` | Cumulative battery discharge energy (lifetime), as FoxESS's energy page shows it (its battery page shows the inverter's counter). FoxESS Cloud only; unavailable on models that do not report it. | kWh |
+| `sensor.foxess_battery_total_charge_energy` | Cumulative battery charge energy (lifetime), as FoxESS's energy page shows it (its battery page shows the inverter's counter). Needs FoxESS Cloud, or foxess-local v0.12.0-rc.9 or later; unavailable on models that do not report it. | kWh |
+| `sensor.foxess_battery_total_discharge_energy` | Cumulative battery discharge energy (lifetime), as FoxESS's energy page shows it (its battery page shows the inverter's counter). Needs FoxESS Cloud, or foxess-local v0.12.0-rc.9 or later; unavailable on models that do not report it. | kWh |
 | `sensor.foxess_house_load_energy` | Cumulative house load energy (lifetime) | kWh |
 | `sensor.foxess_battery_throughput` | Cumulative battery throughput (lifetime) | kWh |
 | `sensor.foxess_grid_meter_power` | Grid meter power (signed: negative = exporting) | kW |

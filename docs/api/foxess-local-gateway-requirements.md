@@ -1,7 +1,7 @@
 ---
 project: FoxESS Control
 audience: foxess-local gateway developers
-status: delivered (§1-§4), requested (§5)
+status: delivered (§1-§5)
 written: 2026-11-19, updated 2027-01-02
 against: foxess-local v0.12.0-rc.3, /api/v1/openapi.yaml 1.0.0
 ---
@@ -19,7 +19,7 @@ implement and test against.
 | §2 Write-budget visibility | Delivered in v0.2.0; a token bucket (`recharge_s`) since v0.6.0 |
 | §3 Conditional schedule write | Delivered in v0.12.0-rc.2 |
 | §4 Maximum schedule power | Delivered in v0.12.0-rc.3, for the KH10; other models as their values are confirmed |
-| §5 The battery's own energy totals | **Requested 2027-01-02** |
+| §5 The battery's own energy totals | Delivered in v0.12.0-rc.9 |
 
 Units follow the existing API: watts as integers. New energy fields are
 kWh (see §1).
@@ -171,7 +171,11 @@ Still useful: values for more models. The FoxESS cloud declares the same
 figure as the `fdpwr` maximum in `/op/v3/device/scheduler/get`
 `properties`.
 
-## 5. The battery's own energy totals (requested)
+## 5. The battery's own energy totals (delivered)
+
+Delivered in v0.12.0-rc.9 as requested below. On a live KH10 on 2027-01-02
+the gateway read 7646.6 kWh in and 7185.1 out at 23:17; the cloud had 7646.6
+and 7184.3 at 22:02, with the battery discharging slowly in between.
 
 ### Why
 
@@ -184,8 +188,8 @@ On a KH10 on 2027-01-02, in kWh:
 | Battery (cloud `batChargeEnergyToTal`, `totalDischargeKW`) | 7646.6 | 7184.3 | 94 % |
 
 FoxESS's energy page shows the battery's pair. foxess-control has sensors
-for it (issue #19), which stay unavailable on the gateway because `State`
-has only the inverter's pair.
+for it (issue #19), which stayed unavailable on the gateway because `State`
+had only the inverter's pair.
 
 ### Source
 
@@ -202,8 +206,7 @@ the totals:
 | Cloud, 2027-01-02 | 7646.6 kWh | 7184.3 kWh | 94.0 % |
 
 The difference is 23 kWh in and 22 kWh out a day, normal use for this
-system. No snapshot and cloud reading from the same moment have been compared
-yet.
+system.
 
 **Read them as 32 bits**, little-endian: in at `[0:4]`, out at `[4:8]`. The
 profile has `u16` at `[0:2]` and `[4:6]`. At 0.1 kWh that wraps at 6553.6 kWh,

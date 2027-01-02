@@ -205,16 +205,26 @@ _ENERGY_FIELDS: tuple[tuple[str, str], ...] = (
 )
 
 
+# The battery's own counters (v0.12.0-rc.9), from its ~5 min snapshot.
+_BMS_ENERGY_FIELDS: tuple[tuple[str, str], ...] = (
+    ("bms_charge_kwh", "charge_total_kwh"),
+    ("bms_discharge_kwh", "discharge_total_kwh"),
+)
+
+
 def _energy(model: InverterModel) -> dict[str, Any]:
-    """The ``Energy`` schema: 0.1 kWh register counters, null before read."""
+    """The ``Energy`` schema: 0.1 kWh counters, null before read."""
     read = model.local_gateway_energy
     energy: dict[str, Any] = {
         field: round(getattr(model, attr), 1) if read else None
-        for field, attr in _ENERGY_FIELDS
+        for field, attr in _ENERGY_FIELDS + _BMS_ENERGY_FIELDS
     }
-    energy["as_of"] = model.sim_time.isoformat() if read else None
+    energy["as_of"] = energy["bms_as_of"] = model.sim_time.isoformat() if read else None
     energy["sources"] = (
-        {field: "register" for field, _ in _ENERGY_FIELDS} if read else {}
+        {field: "register" for field, _ in _ENERGY_FIELDS}
+        | {field: "bms" for field, _ in _BMS_ENERGY_FIELDS}
+        if read
+        else {}
     )
     return energy
 

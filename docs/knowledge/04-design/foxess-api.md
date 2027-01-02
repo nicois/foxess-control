@@ -195,12 +195,12 @@ which Home Assistant records as energy used.
 **Priority served**: P-005 (Operational transparency)
 **Trades against**: none
 **Classification**: other
-**Known limits**: Cloud only; the local gateway and foxess_modbus sources do
-not supply them. The gateway receives the same counters and could
-(`docs/api/foxess-local-gateway-requirements.md` §5). That these are the
-battery's own (BMS) counters is inferred from their names, from
-`energyThroughput` being their sum, and from that snapshot data.
-**Traces**: C-041; `tests/test_pv_energy_sensor.py`
+**Known limits**: The foxess_modbus source does not supply them. The local
+gateway does from v0.12.0-rc.9
+(`docs/api/foxess-local-gateway-requirements.md` §5), read from the battery's
+own (BMS) counters; the throughput is then their sum, as on the cloud.
+**Traces**: C-041; `tests/test_pv_energy_sensor.py`,
+`tests/test_local_gateway_mapping.py`
 
 ### D-078: The account's region is chosen at setup
 **Decision**: Setup asks for the account's region and stores it on the entry.

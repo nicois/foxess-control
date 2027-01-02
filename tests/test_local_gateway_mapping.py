@@ -175,6 +175,41 @@ class TestMapStateEnergyCounters:
         for key in ("feedin", "gridConsumption", "PVEnergyTotal", "loads"):
             assert key not in data
 
+    def test_the_batterys_own_totals(self, state: dict[str, Any]) -> None:
+        """foxess-local v0.12.0-rc.9 and later (requirements §5)."""
+        state["energy"] = {
+            "battery_charge_kwh": 7354.2,
+            "battery_discharge_kwh": 8320.2,
+            "bms_charge_kwh": 7646.6,
+            "bms_discharge_kwh": 7185.1,
+        }
+        data = map_state(state)
+        assert data["batChargeEnergyToTal"] == pytest.approx(7646.6)
+        assert data["totalDischargeKW"] == pytest.approx(7185.1)
+        # As on the cloud: the throughput is the sum of this pair.
+        assert data["energyThroughput"] == pytest.approx(14831.7)
+        # The inverter's pair is still what the existing sensors read.
+        assert data["chargeEnergyToTal"] == pytest.approx(7354.2)
+        assert data["dischargeEnergyToTal"] == pytest.approx(8320.2)
+
+    @pytest.mark.parametrize(
+        "bms",
+        [
+            {},
+            {"bms_charge_kwh": None, "bms_discharge_kwh": None},
+            {"bms_charge_kwh": 7646.6, "bms_discharge_kwh": None},
+        ],
+        ids=["older gateway", "before the first snapshot", "half known"],
+    )
+    def test_no_throughput_without_both_battery_totals(
+        self, state: dict[str, Any], bms: dict[str, Any]
+    ) -> None:
+        state["energy"] = {"battery_charge_kwh": 7354.2, **bms}
+        data = map_state(state)
+        assert "totalDischargeKW" not in data
+        assert "energyThroughput" not in data
+        assert data["chargeEnergyToTal"] == pytest.approx(7354.2)
+
     def test_null_counter_is_absent(self, state: dict[str, Any]) -> None:
         state["energy"] = {"grid_export_kwh": 10.0, "pv_kwh": None}
         data = map_state(state)
@@ -249,11 +284,18 @@ class TestMapSnapshotEnergy:
             },
             "soc_pct": 50,
             "battery_state": "idle",
-            "energy": {"grid_export_kwh": 2484.8, "pv_kwh": None},
+            "energy": {
+                "grid_export_kwh": 2484.8,
+                "pv_kwh": None,
+                "bms_charge_kwh": 7646.6,
+                "bms_discharge_kwh": 7185.1,
+            },
         }
         data = map_snapshot_event(event)
         assert data["feedin"] == pytest.approx(2484.8)
         assert "PVEnergyTotal" not in data
+        assert data["totalDischargeKW"] == pytest.approx(7185.1)
+        assert data["energyThroughput"] == pytest.approx(14831.7)
 
     def test_snapshot_before_first_counter_read_has_no_counters(self) -> None:
         event = {

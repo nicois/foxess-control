@@ -59,7 +59,8 @@ _DIRECT_MODES: dict[str, str] = {"SelfUse": "self-use", "Feedin": "feed-in"}
 _WRITE_TIMEOUT = aiohttp.ClientTimeout(total=45)
 
 # State.energy field -> cloud cumulative counter name (kWh). See
-# docs/api/foxess-local-gateway-requirements.md §1.
+# docs/api/foxess-local-gateway-requirements.md §1, and §5 for the battery's
+# own pair (v0.12.0-rc.9 and later).
 _ENERGY_MAP: dict[str, str] = {
     "grid_export_kwh": "feedin",
     "grid_import_kwh": "gridConsumption",
@@ -68,6 +69,8 @@ _ENERGY_MAP: dict[str, str] = {
     "battery_discharge_kwh": "dischargeEnergyToTal",
     "load_kwh": "loads",
     "output_kwh": "generation",
+    "bms_charge_kwh": "batChargeEnergyToTal",
+    "bms_discharge_kwh": "totalDischargeKW",
 }
 
 # (section, field) -> coordinator variable, copied only when not null.
@@ -236,11 +239,17 @@ def _map_energy(energy: Any) -> dict[str, float]:
     """Lifetime counters (kWh) -> cloud counter names; nulls omitted."""
     if not isinstance(energy, dict):
         return {}
-    return {
+    data = {
         var: float(energy[field])
         for field, var in _ENERGY_MAP.items()
         if energy.get(field) is not None
     }
+    # The cloud's throughput is the sum of the battery's own pair.
+    if "batChargeEnergyToTal" in data and "totalDischargeKW" in data:
+        data["energyThroughput"] = (
+            data["batChargeEnergyToTal"] + data["totalDischargeKW"]
+        )
+    return data
 
 
 def _freshness(as_of: Any, online: bool) -> dict[str, Any]:
