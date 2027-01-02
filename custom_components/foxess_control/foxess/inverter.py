@@ -155,14 +155,13 @@ def _station_id(record: dict[str, Any]) -> str | None:
     return None
 
 
-def active_work_mode(
+def _group_in_force(
     groups: list[dict[str, Any]], now: datetime.datetime
-) -> WorkMode | None:
-    """Return the enabled schedule group's mode at *now*.
+) -> dict[str, Any] | None:
+    """Return the enabled schedule group whose window contains *now*.
 
-    No API call. A window that contains the current minute wins, including
-    windows that wrap midnight. When no enabled group covers *now* the
-    inverter is in self-use, which this returns as ``None``.
+    Windows may wrap midnight.  ``None`` means no group drives the inverter,
+    so it follows its own work mode, which need not be self-use.
     """
     cur_minutes = now.hour * 60 + now.minute
     for group in groups:
@@ -173,13 +172,23 @@ def active_work_mode(
         covers = start <= cur_minutes < end or (
             start > end and (cur_minutes >= start or cur_minutes < end)
         )
-        if not covers:
-            continue
-        try:
-            return WorkMode(group.get("workMode", ""))
-        except ValueError:
-            return None
+        if covers:
+            return group
     return None
+
+
+def active_work_mode(
+    groups: list[dict[str, Any]], now: datetime.datetime
+) -> WorkMode | None:
+    """Return the mode of the group in force at *now*. No API call.
+
+    ``None`` when no group is, or when its mode is not one we know.
+    """
+    group = _group_in_force(groups, now)
+    try:
+        return WorkMode(group.get("workMode", "")) if group is not None else None
+    except ValueError:
+        return None
 
 
 class Inverter:
@@ -215,11 +224,14 @@ class Inverter:
         self._max_power_w: int | None = None
         self._device_type: str | None = None
         self._schedule_cache: dict[str, Any] | None = None
-        # Issue #20: whether the master switch is off, and the device's own
-        # work mode if so.  ``_switch_read_at`` is monotonic; ``None`` means
-        # a write of ours made the last answer out of date.
+        # Issues #20, #26: whether the master switch is off, and the device's
+        # own work mode, which it follows then and outside every group's
+        # window.  ``_switch_read_at`` is monotonic; ``None`` means a write
+        # of ours made the last answer out of date.  ``_own_mode_read`` is
+        # whether that read asked for the own mode too.
         self._scheduler_off = False
         self._device_mode: str | None = None
+        self._own_mode_read = False
         self._switch_read_at: float | None = None
         self._switch_writes = 0
         self._switch_lock = threading.Lock()
@@ -591,17 +603,27 @@ class Inverter:
 
         Returns ``None`` when no schedule has been fetched or written yet, so
         a minute tick before the first poll does not invent a mode.  With the
-        Mode Scheduler off it is the device's own mode, whatever the groups.
+        Mode Scheduler off, or no group in force, it is the device's own mode.
         """
-        if self._scheduler_off:
+        when = now if now is not None else datetime.datetime.now()
+        if self.follows_own_mode(when):
             return self._device_mode
+        return active_work_mode(self._cached_groups() or [], when)
+
+    def _cached_groups(self) -> list[dict[str, Any]] | None:
+        """The last fetched or written groups, or ``None`` if there are none."""
         if self._schedule_cache is None:
             return None
         groups = self._schedule_cache.get("groups") or []
-        if not isinstance(groups, list):
-            return None
+        return groups if isinstance(groups, list) else None
+
+    def follows_own_mode(self, now: datetime.datetime | None = None) -> bool:
+        """Whether the device's own work mode applies at *now*. No API call."""
+        if self._scheduler_off:
+            return True
+        groups = self._cached_groups()
         when = now if now is not None else datetime.datetime.now()
-        return active_work_mode(groups, when)
+        return groups is not None and _group_in_force(groups, when) is None
 
     # --- Mode Scheduler master switch ---
 
@@ -788,35 +810,46 @@ class Inverter:
             self._switch_writes += 1
             self._switch_read_at = None
 
-    def _refresh_switch(self) -> None:
-        """Learn whether the scheduler is off, and the device's mode if so.
+    def _refresh_switch(self, now_dt: datetime.datetime | None) -> None:
+        """Learn whether the scheduler is off, and the device's own mode.
 
-        At most once per ``_SWITCH_MAX_AGE_S``, or after a write of ours.
+        The own mode is read only while the device follows it.
+
+        At most once per ``_SWITCH_MAX_AGE_S``, or after a write of ours, or
+        when a window ends and the last read did not ask for the own mode.
         The flag endpoint is asked, not the ``enable`` in the schedule reply:
         whether that one follows the switch is unverified.  A failed read
         keeps the last answer and waits as long as a successful one, because
         some firmware may not serve the endpoint at all.
         """
         now = time.monotonic()
+        own = self.follows_own_mode(now_dt)
         if (
             self._switch_read_at is not None
             and now - self._switch_read_at < _SWITCH_MAX_AGE_S
+            and (self._own_mode_read or not own)
         ):
             return
         writes = self._switch_writes
         off, mode = self._scheduler_off, self._device_mode
+        failures = (FoxESSApiError, requests.RequestException, ValueError)
         try:
             off = not self.get_scheduler_flag()["enable"]
-            if off:
+        except failures:
+            _LOGGER.debug("Could not read the Mode Scheduler switch", exc_info=True)
+        own = own or off
+        if own:
+            try:
                 value = self.get_setting(_SETTING_WORK_MODE).get("value")
                 mode = value if value in REPORTED_WORK_MODES else None
-        except (FoxESSApiError, requests.RequestException, ValueError):
-            _LOGGER.debug("Could not read the inverter's own mode", exc_info=True)
+            except failures:
+                _LOGGER.debug("Could not read the inverter's own mode", exc_info=True)
         with self._switch_lock:
             if writes != self._switch_writes:
                 return  # a session wrote meanwhile, so this answer is older
             self._scheduler_off = off
-            self._device_mode = mode if off else None
+            self._device_mode = mode
+            self._own_mode_read = own
             self._switch_read_at = now
 
     def _ensure_scheduler_enabled(self) -> None:
@@ -1097,7 +1130,6 @@ class Inverter:
         # checks that the scheduler really is on.
         self._forget_switch_read()
         self._scheduler_off = False
-        self._device_mode = None
         callback = self._on_schedule_written
         if callback is not None:
             callback()
@@ -1257,17 +1289,16 @@ class Inverter:
         """Get the work mode that is active right now.
 
         Reads the scheduler and returns the enabled group's mode whose
-        window contains *now*. Returns ``None`` when no enabled group
-        covers that minute (the inverter is then in self-use). The
-        fetched groups are cached so a later :meth:`work_mode_at` can
-        follow the clock without another API call. Successful writes
-        refresh the same cache.
+        window contains *now*. The fetched groups are cached so a later
+        :meth:`work_mode_at` can follow the clock without another API call.
+        Successful writes refresh the same cache.
 
-        While the Mode Scheduler is off the groups are inert, so this is the
-        device's own work mode instead (issue #20), or ``None`` if unknown.
+        When no enabled group covers that minute (issue #26), or the Mode
+        Scheduler is off and the groups are inert (issue #20), this is the
+        device's own work mode instead, or ``None`` if unknown.
         """
         self.get_schedule()
-        self._refresh_switch()
+        self._refresh_switch(now)
         return self.work_mode_at(now)
 
     def get_status_summary(self) -> dict[str, Any]:

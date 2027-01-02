@@ -1,7 +1,8 @@
-"""Issue #20: with Mode Scheduler off, the inverter follows its own work mode.
+"""The inverter follows its own work mode when no schedule group is in force.
 
-The schedule keeps its groups while the master switch is off, so reading the
-groups alone reports a mode the inverter is not in.
+Issue #20: the schedule keeps its groups while the Mode Scheduler is off, so
+reading the groups alone reports a mode the inverter is not in.  Issue #26:
+with it on, the same applies outside every group's window.
 """
 
 from __future__ import annotations
@@ -79,6 +80,81 @@ def test_an_unknown_mode_is_unknown(foxess_sim: SimulatorHandle, inv: Inverter) 
     """The sensor is an enum: a value it does not list would break it."""
     foxess_sim.set(scheduler_enabled=False, work_mode_direct="Mystery")
     assert inv.get_current_mode(_NOON) is None
+
+
+def _timed_backup(inv: Inverter) -> None:
+    """Schedule only 03:00 to 04:59."""
+    inv.set_schedule(
+        [
+            {
+                "enable": 1,
+                "startHour": 3,
+                "startMinute": 0,
+                "endHour": 4,
+                "endMinute": 59,
+                "workMode": "Backup",
+                "minSocOnGrid": 15,
+                "fdSoc": 15,
+                "fdPwr": 0,
+            }
+        ]
+    )
+
+
+@pytest.mark.parametrize("own", ["SelfUse", "Feedin"])
+def test_after_a_timed_window_the_own_mode_shows(
+    foxess_sim: SimulatorHandle, inv: Inverter, own: str
+) -> None:
+    """Issue #26: it was unknown for hours after a timed backup."""
+    foxess_sim.set(work_mode_direct=own)
+    _timed_backup(inv)
+    assert inv.get_current_mode(_NOON.replace(hour=4, minute=58)) == "Backup"
+    # The switch was read moments ago; the own mode is still fetched.
+    after = _NOON.replace(hour=4, minute=59)
+    assert inv.get_current_mode(after) == own
+    assert inv.work_mode_at(after) == own
+    assert inv.follows_own_mode(after)
+    assert not inv.follows_own_mode(_NOON.replace(hour=4, minute=58))
+
+
+def test_outside_windows_the_own_mode_is_read_at_most_every_15_minutes(
+    inv: Inverter, clock: _Clock
+) -> None:
+    _timed_backup(inv)
+    paths = _record(inv)
+    for _ in range(3):
+        assert inv.get_current_mode(_NOON) == "SelfUse"
+        clock.now += 299
+    assert paths.count(_SETTING) == 1
+
+
+def test_outside_windows_without_the_switch_endpoint(inv: Inverter) -> None:
+    _timed_backup(inv)
+    _record(inv, failing={_FLAG})
+    assert inv.get_current_mode(_NOON) == "SelfUse"
+
+
+def test_outside_windows_an_unreadable_own_mode_is_unknown(inv: Inverter) -> None:
+    _timed_backup(inv)
+    _record(inv, failing={_SETTING})
+    assert inv.get_current_mode(_NOON) is None
+
+
+def test_a_group_with_an_unrecognised_mode_is_unknown(inv: Inverter) -> None:
+    """Not the own mode: a group is in force, we just cannot name it."""
+    with patch.object(
+        inv,
+        "get_schedule",
+        side_effect=lambda: inv.__dict__.update(
+            _schedule_cache={
+                "enable": 1,
+                "groups": [
+                    {"enable": 1, "endHour": 23, "endMinute": 59, "workMode": "Mystery"}
+                ],
+            }
+        ),
+    ):
+        assert inv.get_current_mode(_NOON) is None
 
 
 def test_scheduler_on_follows_the_groups(inv: Inverter) -> None:

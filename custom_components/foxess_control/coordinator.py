@@ -619,7 +619,13 @@ class FoxESSDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         interval = self.update_interval or datetime.timedelta(
             seconds=DEFAULT_POLLING_INTERVAL
         )
-        reconcile_work_mode(self.hass, DOMAIN, data.get("_work_mode"), interval)
+        reconcile_work_mode(
+            self.hass,
+            DOMAIN,
+            data.get("_work_mode"),
+            interval,
+            own_mode=self.inverter.follows_own_mode(),
+        )
 
         # REST poll is authoritative — reset WebSocket feed-in integration
         self._ws_feedin_power_kw = 0.0

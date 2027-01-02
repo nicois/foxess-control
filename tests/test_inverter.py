@@ -148,11 +148,10 @@ def test_get_schedule_empty(foxess_sim: SimulatorHandle) -> None:
 
 
 def test_get_current_mode_no_schedule(foxess_sim: SimulatorHandle) -> None:
-    """No active schedule groups — returns None."""
+    """No active schedule groups: the inverter follows its own work mode."""
     foxess_sim.reset()
     inv = _make_inv(foxess_sim)
-    mode = inv.get_current_mode()
-    assert mode is None
+    assert inv.get_current_mode() == "SelfUse"
 
 
 def test_get_plant_id_single_simulator_plant(foxess_sim: SimulatorHandle) -> None:

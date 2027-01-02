@@ -918,7 +918,7 @@ wide overnight window can use 5 / 60.
 
 ### Cloud mode (default)
 
-- Force charge/discharge actions write a time-windowed override to the inverter's scheduler via the FoxESS Cloud API. Outside scheduled windows, the inverter defaults to self-use mode.
+- Force charge/discharge actions write a time-windowed override to the inverter's scheduler via the FoxESS Cloud API. Outside scheduled windows, the inverter follows its own work mode, which is self-use unless you changed it in the FoxESS app.
 - Each action only replaces the override of the same mode **that this integration made**. Schedules you made in the FoxESS app are kept, as are overrides of other modes, even if their time window has already passed today — this allows standing daily schedules (e.g. a free-electricity charge window) to coexist with evening discharge overrides.
 - If the new window would overlap with one of those, the action aborts with an error to prevent conflicts.
 - At startup, override groups the integration has no record of writing are kept and listed in a Repairs notice.

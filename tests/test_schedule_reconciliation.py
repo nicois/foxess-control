@@ -149,6 +149,24 @@ class TestReconcileRemoveKind:
         ), "Should not record a schedule_not_applied operational error"
 
     @pytest.mark.asyncio
+    async def test_removed_feedin_with_feedin_as_the_own_mode_no_repair(
+        self, reconcile_hass: HomeAssistant
+    ) -> None:
+        """No group is in force, so the removal worked (issue #26)."""
+        hass = reconcile_hass
+        long_ago = datetime.datetime.now(datetime.UTC) - datetime.timedelta(minutes=10)
+        _set_commanded(hass, WorkMode.FEEDIN.value, long_ago, kind="remove")
+
+        reconcile_work_mode(
+            hass, DOMAIN, "Feedin", datetime.timedelta(seconds=300), own_mode=True
+        )
+        assert not _issues(hass)
+
+        # Still reported by a group: the removal did not work.
+        reconcile_work_mode(hass, DOMAIN, "Feedin", datetime.timedelta(seconds=300))
+        assert _issues(hass)
+
+    @pytest.mark.asyncio
     async def test_removed_force_charge_still_force_charge_raises_repair(
         self, reconcile_hass: HomeAssistant
     ) -> None:

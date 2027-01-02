@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **The work mode is known when no schedule window is active (issue #26, FoxESS Cloud, thanks @ian246r).** After a timed action such as `backup` ended, `sensor.foxess_work_mode` could show "unknown" for hours. It now shows the inverter's own work mode, usually `SelfUse`.
+
 ## 1.0.24-beta.9
 
 ### Fixed

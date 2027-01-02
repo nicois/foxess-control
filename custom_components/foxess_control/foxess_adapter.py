@@ -236,8 +236,14 @@ def reconcile_work_mode(
     domain: str,
     reported_mode: str | None,
     poll_interval: datetime.timedelta,
+    *,
+    own_mode: bool = False,
 ) -> None:
     """Reconcile the last-commanded work mode against the polled mode.
+
+    *own_mode* says the reported mode is the inverter's own, with no schedule
+    group in force.  A removed override is then gone, even if the inverter's
+    own mode happens to be the one removed.
 
     Detect-and-surface only (issue #11): on a confirmed conflict, record
     an operational error and raise a Repair issue; clear the issue when
@@ -269,6 +275,8 @@ def reconcile_work_mode(
             if dd.commanded_kind == CommandKind.REMOVE.value
             else CommandKind.APPLY
         )
+        if own_mode and kind is CommandKind.REMOVE:
+            reported_mode = None
         commanded_at = datetime.datetime.fromisoformat(commanded_at_iso)
         grace = poll_interval + SCHEDULE_RECONCILE_MARGIN
         verdict = reconcile_commanded_mode(

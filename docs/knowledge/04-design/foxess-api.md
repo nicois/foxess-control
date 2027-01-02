@@ -159,22 +159,29 @@ session started or a window opened.
 **Known limits**: Edits made in the app show only after the next poll.
 **Traces**: C-020; `tests/test_inverter.py`, `tests/test_coordinator.py`
 
-### D-077: With Mode Scheduler off, show the inverter's own work mode
+### D-077: With no schedule group in force, show the inverter's own work mode
 **Decision**: Each poll learns from `scheduler/get/flag` whether the master
 switch is on, at most every 15 minutes and again after any write of ours.
 While it is off, `_work_mode` is the device's `WorkMode` setting and the
-schedule's groups are ignored. A failed read keeps the last answer.
+schedule's groups are ignored. The same setting is shown while the switch is
+on but no group's window contains the time. A failed read keeps the last
+answer.
 **Context**: Issue #20. Groups stay in the schedule while the switch is off,
-so the sensor showed a mode the inverter was not in.
+so the sensor showed a mode the inverter was not in. Issue #26: after a timed
+group ended, the sensor was unknown until the next group began.
 **Rationale**: The `enable` in the `scheduler/get` reply would cost no call,
 but whether it follows the switch is unverified. A schedule write assumes the
 switch is on, so a session still shows at once (D-071); the next poll checks.
 If it is off, "not applying schedule changes" is then raised, rightly.
+Showing `SelfUse` outside windows would be wrong for an inverter whose own
+mode is Feed-in. Such an owner also sees the removed mode after a Feed-in
+override is removed, so that check ignores the device's own mode.
 **Priority served**: P-005 (Operational transparency)
 **Trades against**: about 100 to 200 API calls a day, more during sessions
 **Classification**: other
 **Known limits**: A change made in the app can take 15 minutes plus a poll to
-show. With the switch on and no group in force the mode is still unknown.
+show. When a window ends, the mode can be unknown until the next poll if the
+device's own mode has not been read yet.
 **Traces**: C-020; `tests/test_work_mode_scheduler_off.py`
 
 ### D-078: The account's region is chosen at setup

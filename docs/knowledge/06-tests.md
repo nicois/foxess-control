@@ -902,7 +902,7 @@ files verify operational correctness, display logic, and setup plumbing.
 | `test_init.py::TestGetNetConsumption` (6 tests) | Consumption calculation |
 | `test_init.py::TestGetFeedinEnergyKwh` (6 tests) | Feed-in energy reading |
 | `test_smart_battery_algorithms.py::TestDischargePowerPeakSafetyFloor` (5 tests) | Peak safety floor |
-| `test_work_mode_scheduler_off.py` (12 tests) | Work mode while Mode Scheduler is off (issue #20, D-077) |
+| `test_work_mode_scheduler_off.py` (17 tests) | Work mode while Mode Scheduler is off or no group is in force (issues #20, #26, D-077) |
 | `test_cloud_region.py` (11 tests) | Regional portal address, throttle, setup and translations (issue #46, D-078) |
 | `test_cold_battery.py` (11 tests) | Planning and learning with a cold battery (issue #70, D-079) |
 | `test_charge_redefer_margin.py` (3 tests) | A running charge pauses only when well ahead; replays a real session that kept restarting (D-080) |
