@@ -28,7 +28,7 @@ intended consumers.
 
 | Surface | Host | Path prefix | Documented? | Auth | Use case |
 |---|---|---|---|---|---|
-| Open API | `open.foxesscloud.com` | `/op/v0/*` | Yes (FoxESS public docs) | API key + HMAC-MD5 signature | Schedule management, polled telemetry |
+| Open API | `www.foxesscloud.com` | `/op/v0/*` | Yes (FoxESS public docs) | API key + HMAC-MD5 signature | Schedule management, polled telemetry |
 | Web-portal API | `www.foxesscloud.com` | `/dew/v0/*`, `/basic/v0/*` | No (extracted from web-portal JS) | Username + MD5(password) → session token + WASM signature | Real-time WebSocket, BMS cell temperature |
 
 ### Regions
@@ -142,7 +142,7 @@ signature = lowercase_hex(MD5(path + SEP + token + SEP + timestamp))
 where:
 
 - `path` is the request path **without** scheme, host, or query
-  string. For example, for `POST https://open.foxesscloud.com/op/v0/device/scheduler/enable`,
+  string. For example, for `POST https://www.foxesscloud.com/op/v0/device/scheduler/enable`,
   `path` is `/op/v0/device/scheduler/enable`.
 - `token` is the API key.
 - `timestamp` is the same epoch-ms string used in the `timestamp`
@@ -443,6 +443,7 @@ interval, or use the underlying meter's own statistics):
 | `PVEnergyTotal` | Lifetime **photovoltaic-only** yield — the genuine solar counter, and the correct HA Energy-dashboard *solar* source. Not reported by every model. |
 | `chargeEnergyToTal` | Lifetime **battery charge** energy *(note the `ToTal` capitalisation — a FoxESS API quirk, not a typo to "fix")* |
 | `dischargeEnergyToTal` | Lifetime **battery discharge** energy (everything the battery put out, into house load **and** export combined) |
+| `batChargeEnergyToTal`, `totalDischargeKW` | The **battery totals the FoxESS app shows**, in kWh despite the names. `batDischargeEnergyToTal` equals `totalDischargeKW`. The two `bat…` ones come as strings, without a unit. Their sum is `energyThroughput`. They can differ a lot from the two rows above: 7646.6 / 7184.3 against 7354.2 / 8319.2 on a KH10 (2027-01-02) |
 | `feedin` | Lifetime **grid feed-in (export)** energy — energy exported to the grid, i.e. discharge/solar **beyond** household self-consumption |
 | `gridConsumption` | Lifetime grid **import** energy |
 | `loads` | Lifetime house-load energy |

@@ -25,6 +25,8 @@
       "pv_energy": { "name": "Solar PV Energy" },
       "charge_energy_total": { "name": "Battery Charge Energy" },
       "discharge_energy_total": { "name": "Battery Discharge Energy" },
+      "battery_total_charge_energy": { "name": "Battery Total Charge Energy" },
+      "battery_total_discharge_energy": { "name": "Battery Total Discharge Energy" },
       "loads_energy": { "name": "House Load Energy" },
       "energy_throughput": { "name": "Battery Throughput" },
       "meter_power": { "name": "Grid Meter Power" },

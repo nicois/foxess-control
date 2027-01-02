@@ -73,6 +73,12 @@
       "discharge_energy_total": {
         "name": "Energia di scarica batteria"
       },
+      "battery_total_charge_energy": {
+        "name": "Energia totale di ricarica batteria"
+      },
+      "battery_total_discharge_energy": {
+        "name": "Energia totale di scarica batteria"
+      },
       "loads_energy": {
         "name": "Energia consumata casa"
       },

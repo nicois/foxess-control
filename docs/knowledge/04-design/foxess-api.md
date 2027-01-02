@@ -184,6 +184,22 @@ show. When a window ends, the mode can be unknown until the next poll if the
 device's own mode has not been read yet.
 **Traces**: C-020; `tests/test_work_mode_scheduler_off.py`
 
+### D-082: The app's battery totals are separate sensors
+**Decision**: `batChargeEnergyToTal` and `totalDischargeKW` get their own
+sensors. The sensors on `chargeEnergyToTal` and `dischargeEnergyToTal` stay.
+**Context**: Issue #19. On a KH10 the latter pair shows more energy out of the
+battery than in (7354 kWh in, 8319 out); the former shows 94 % returned and
+matches the app's energy page.
+**Rationale**: Changing what a cumulative sensor reads makes its history jump,
+which Home Assistant records as energy used.
+**Priority served**: P-005 (Operational transparency)
+**Trades against**: none
+**Classification**: other
+**Known limits**: Cloud only; the local gateway and foxess_modbus sources do
+not supply them. That these are the battery's own (BMS) counters is inferred
+from their names and from `energyThroughput` being their sum.
+**Traces**: C-041; `tests/test_pv_energy_sensor.py`
+
 ### D-078: The account's region is chosen at setup
 **Decision**: Setup asks for the account's region and stores it on the entry.
 `cloud_region.py` turns it into the address used by the Open API, the web

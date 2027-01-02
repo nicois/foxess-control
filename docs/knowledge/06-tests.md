@@ -500,7 +500,7 @@ own values cannot reveal that a parent rule is dimming it.
 ## PV-Only Energy vs Inverter Output Energy (C-041)
 
 **Constraints**: C-020, C-028, C-033, C-041
-**Source**: `tests/test_pv_energy_sensor.py` (63 tests, 2026-08-26),
+**Source**: `tests/test_pv_energy_sensor.py` (78 tests, 2026-08-26),
 `tests/e2e/test_e2e.py::TestEnergyDashboardSolarSource` (3 tests)
 
 `TestPvStringPowerSensors` (19 tests) covers per-string PV3/PV4 power

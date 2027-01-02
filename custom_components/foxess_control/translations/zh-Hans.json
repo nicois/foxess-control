@@ -73,6 +73,12 @@
       "discharge_energy_total": {
         "name": "电池放电量"
       },
+      "battery_total_charge_energy": {
+        "name": "电池总充电量"
+      },
+      "battery_total_discharge_energy": {
+        "name": "电池总放电量"
+      },
       "loads_energy": {
         "name": "家庭用电量"
       },

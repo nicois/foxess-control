@@ -73,6 +73,12 @@
       "discharge_energy_total": {
         "default": "mdi:battery-arrow-down"
       },
+      "battery_total_charge_energy": {
+        "default": "mdi:battery-charging"
+      },
+      "battery_total_discharge_energy": {
+        "default": "mdi:battery-arrow-down"
+      },
       "loads_energy": {
         "default": "mdi:home-lightning-bolt"
       },

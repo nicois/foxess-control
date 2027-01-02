@@ -73,6 +73,12 @@
       "discharge_energy_total": {
         "name": "Entladeenergie"
       },
+      "battery_total_charge_energy": {
+        "name": "Gesamte Batterie-Ladeenergie"
+      },
+      "battery_total_discharge_energy": {
+        "name": "Gesamte Batterie-Entladeenergie"
+      },
       "loads_energy": {
         "name": "Hausverbrauchsenergie"
       },

@@ -974,7 +974,7 @@ class InverterModel:
 
     def _build_real_time_response(self, variables: list[str]) -> list[dict[str, Any]]:
         f = self._fuzz
-        var_map: dict[str, float] = {
+        var_map: dict[str, float | str] = {
             "SoC": float(int(self.soc)),  # integer like real API (no fuzz)
             "batChargePower": f(self.bat_charge_kw),
             "batDischargePower": f(self.bat_discharge_kw),
@@ -998,6 +998,10 @@ class InverterModel:
             "PVEnergyTotal": self.pv_energy_total_kwh,
             "chargeEnergyToTal": self.charge_total_kwh,
             "dischargeEnergyToTal": self.discharge_total_kwh,
+            # The battery's own counters.  The live API sends this one as a
+            # string, and the discharge one as a number.
+            "batChargeEnergyToTal": str(self.charge_total_kwh),
+            "totalDischargeKW": self.discharge_total_kwh,
             "loads": self.loads_total_kwh,
             "energyThroughput": self.charge_total_kwh + self.discharge_total_kwh,
             "meterPower": self.grid_import_kw - self.grid_export_kw,

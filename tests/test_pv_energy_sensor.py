@@ -578,6 +578,75 @@ class TestDocumentedSemantics:
 
 
 # ---------------------------------------------------------------------------
+# The battery's own energy counters (issue #19)
+# ---------------------------------------------------------------------------
+
+
+class TestBatteryTotalEnergySensors:
+    """The FoxESS app's battery totals, next to the inverter's counters.
+
+    A live KH10 on 2027-01-02: inverter 7354.2 in and 8319.2 out, which is
+    impossible; battery 7646.6 in and 7184.3 out, as in the app.
+    """
+
+    KEYS = ("battery_total_charge_energy", "battery_total_discharge_energy")
+
+    @staticmethod
+    def _charge_then_discharge(sim: SimulatorHandle) -> None:
+        sim.set(fuzzing=False, soc=50, solar_kw=4.0, load_kw=0.5)
+        sim.fast_forward(3600, step=900)
+        sim.set(solar_kw=0.0, load_kw=2.0)
+        sim.fast_forward(3600, step=900)
+
+    def test_values_come_from_the_batterys_counters(
+        self, foxess_sim: SimulatorHandle, rig: _Rig
+    ) -> None:
+        self._charge_then_discharge(foxess_sim)
+        rig.poll()
+        charged = rig.state("charge_energy_total")
+        discharged = rig.state("discharge_energy_total")
+        assert charged and discharged and charged != discharged
+
+        # Without the inverter's counters, the battery's still have a value.
+        foxess_sim.set(
+            unsupported_variables=["chargeEnergyToTal", "dischargeEnergyToTal"]
+        )
+        rig.poll()
+        assert rig.state("discharge_energy_total") is None
+        assert [rig.state(key) for key in self.KEYS] == [
+            pytest.approx(charged),
+            pytest.approx(discharged),
+        ]
+
+    def test_unavailable_on_models_without_them(
+        self, foxess_sim: SimulatorHandle, rig: _Rig
+    ) -> None:
+        self._charge_then_discharge(foxess_sim)
+        foxess_sim.set(
+            unsupported_variables=["batChargeEnergyToTal", "totalDischargeKW"]
+        )
+        rig.poll()
+        assert [rig.state(key) for key in self.KEYS] == [None, None]
+        assert rig.state("discharge_energy_total")
+
+    @pytest.mark.parametrize("variable", ["batChargeEnergyToTal", "totalDischargeKW"])
+    def test_usable_in_the_energy_dashboard(self, variable: str) -> None:
+        desc = _desc(variable)
+        assert desc.device_class is SensorDeviceClass.ENERGY
+        assert desc.state_class is SensorStateClass.TOTAL_INCREASING
+        assert desc.unit == "kWh"
+
+    @pytest.mark.parametrize("locale_path", _LOCALE_FILES)
+    def test_named_apart_from_the_inverters_in_every_language(
+        self, locale_path: str
+    ) -> None:
+        names = _entity_names(locale_path)
+        keys = (*self.KEYS, "charge_energy_total", "discharge_energy_total")
+        assert all(names.get(key) for key in keys)
+        assert len({names[key] for key in keys}) == len(keys)
+
+
+# ---------------------------------------------------------------------------
 # Per-string PV power for multi-MPPT inverters (issue #15)
 # ---------------------------------------------------------------------------
 

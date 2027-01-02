@@ -4,7 +4,7 @@
 
 The FoxESS Cloud has two APIs:
 
-1. **Open API** (`open.foxesscloud.com`) — documented, authenticated with an API key and a simple MD5 signature (see [API_DEVIATIONS.md](../API_DEVIATIONS.md) for the gotchas). This is what the integration uses for schedule management and polled sensor data.
+1. **Open API** (`www.foxesscloud.com/op/`) — documented, authenticated with an API key and a simple MD5 signature (see [API_DEVIATIONS.md](../API_DEVIATIONS.md) for the gotchas). This is what the integration uses for schedule management and polled sensor data.
 
 2. **Web portal API** (`www.foxesscloud.com`) — undocumented, used by the foxesscloud.com web app. This is needed for the real-time WebSocket that streams inverter data every ~5 seconds during smart sessions.
 

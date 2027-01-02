@@ -444,8 +444,10 @@ The integration polls inverter data at a configurable interval and creates the f
 | `sensor.foxess_grid_consumption_energy` | Cumulative grid consumption energy (lifetime) | kWh |
 | `sensor.foxess_solar_pv_energy` | Cumulative **photovoltaic-only** yield (lifetime, FoxESS `PVEnergyTotal`). **This is the sensor to use as the HA Energy dashboard's solar source.** Unavailable on models that do not report it. | kWh |
 | `sensor.foxess_inverter_output_energy` | Cumulative inverter AC **output** energy (lifetime) — includes battery discharge, so it rises overnight with no sun. Do **not** use it as an Energy-dashboard solar source. (Was `sensor.foxess_solar_generation_energy` / "Solar Generation Energy" before 1.0.22; existing installs keep the old entity ID.) | kWh |
-| `sensor.foxess_battery_charge_energy` | Cumulative battery charge energy (lifetime) | kWh |
-| `sensor.foxess_battery_discharge_energy` | Cumulative battery discharge energy (lifetime) | kWh |
+| `sensor.foxess_battery_charge_energy` | Cumulative battery charge energy (lifetime), from the inverter's counter | kWh |
+| `sensor.foxess_battery_discharge_energy` | Cumulative battery discharge energy (lifetime), from the inverter's counter, which can read much too high | kWh |
+| `sensor.foxess_battery_total_charge_energy` | Cumulative battery charge energy (lifetime), as the FoxESS app shows it. FoxESS Cloud only; unavailable on models that do not report it. | kWh |
+| `sensor.foxess_battery_total_discharge_energy` | Cumulative battery discharge energy (lifetime), as the FoxESS app shows it. FoxESS Cloud only; unavailable on models that do not report it. | kWh |
 | `sensor.foxess_house_load_energy` | Cumulative house load energy (lifetime) | kWh |
 | `sensor.foxess_battery_throughput` | Cumulative battery throughput (lifetime) | kWh |
 | `sensor.foxess_grid_meter_power` | Grid meter power (signed: negative = exporting) | kW |

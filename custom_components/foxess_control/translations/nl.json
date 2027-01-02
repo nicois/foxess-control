@@ -73,6 +73,12 @@
       "discharge_energy_total": {
         "name": "Batterij ontlaadenergie"
       },
+      "battery_total_charge_energy": {
+        "name": "Batterij totale laadenergie"
+      },
+      "battery_total_discharge_energy": {
+        "name": "Batterij totale ontlaadenergie"
+      },
       "loads_energy": {
         "name": "Huisverbruiksenergie"
       },
