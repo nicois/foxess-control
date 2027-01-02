@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.24-beta.7
 
 ### Fixed
 - **Smart charge no longer keeps stopping and restarting.** It paused whenever it was ahead of schedule, even by a minute, so near its deadline a charge could pause and resume every few minutes. On a local gateway that used up the hourly schedule writes, and one charge ended at 96 % instead of 100 %. It now pauses only when at least 15 minutes ahead, and never with the last writes.
