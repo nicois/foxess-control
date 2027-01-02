@@ -191,8 +191,10 @@ has only the inverter's pair.
 
 The gateway already receives both counters in the snapshot it decodes as
 `snap61`, about every 5 minutes: tag `187a`, which the protocol profile (§4)
-lists as "lifetime energy in / out, 0.1 kWh (unit a hypothesis)". The numbers
-below support that unit:
+lists as "lifetime energy in / out, 0.1 kWh (unit a hypothesis)". The profile's
+own fit supports that unit: 10.16 counts per inverter-measured kWh while
+charging and 9.44 while discharging, so 0.098 and 0.106 kWh per count. So do
+the totals:
 
 | | `187a` in | `187a` out | Out / in |
 |---|---|---|---|
