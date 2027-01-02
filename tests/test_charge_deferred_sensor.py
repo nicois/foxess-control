@@ -19,6 +19,7 @@ from unittest.mock import MagicMock, patch
 from smart_battery.algorithms import calculate_deferred_start
 from smart_battery.domain_data import EntryData, SmartBatteryDomainData
 from smart_battery.sensor_base import (
+    build_forecast,
     estimate_charge_remaining,
     is_effectively_charging,
 )
@@ -92,6 +93,69 @@ def _charge_state(**overrides: Any) -> dict[str, Any]:
     }
     state.update(overrides)
     return state
+
+
+class TestForecastStartsWhenChargingWill:
+    """The forecast's climb starts when the listener will start charging."""
+
+    def _climb_start(
+        self, hass: MagicMock, cs: dict[str, Any]
+    ) -> tuple[datetime.datetime, float]:
+        """When the forecast starts to rise, and where it ends."""
+        with patch("smart_battery.sensor_base.dt_util.now", return_value=cs["start"]):
+            points = build_forecast(hass, TEST_DOMAIN, cs, None)
+        flat = [p for p in points if p["soc"] == points[0]["soc"]]
+        return (
+            datetime.datetime.fromtimestamp(flat[-1]["time"] / 1000),
+            points[-1]["soc"],
+        )
+
+    def test_with_a_slow_finish(self) -> None:
+        taper = _make_taper_with_high_soc_limiting()
+        hass = _make_hass(coordinator_soc=50.0, taper_profile=taper)
+        cs = _charge_state()
+        expected = calculate_deferred_start(
+            50.0,
+            95,
+            10.0,
+            10000,
+            cs["end"],
+            start=cs["start"],
+            headroom=0.10,
+            taper_profile=taper,
+        )
+
+        climb, final = self._climb_start(hass, cs)
+
+        # The forecast has a point every 5 minutes.
+        assert (
+            datetime.timedelta(0) <= climb - expected <= datetime.timedelta(minutes=5)
+        )
+        # At most that one step short of the target.
+        assert final >= 93.0
+
+    def test_with_house_load_and_a_reduced_maximum(self) -> None:
+        hass = _make_hass(
+            coordinator_soc=50.0, coordinator_extra={"loadsPower": 3.0, "pvPower": 0.0}
+        )
+        cs = _charge_state(target_soc=80, effective_max_power_w=6000)
+        expected = calculate_deferred_start(
+            50.0,
+            80,
+            10.0,
+            6000,
+            cs["end"],
+            net_consumption_kw=3.0,
+            start=cs["start"],
+            headroom=0.10,
+        )
+
+        climb, final = self._climb_start(hass, cs)
+
+        assert (
+            datetime.timedelta(0) <= climb - expected <= datetime.timedelta(minutes=5)
+        )
+        assert final == 80.0
 
 
 class TestIsEffectivelyChargingDeferredMismatch:

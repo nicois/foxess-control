@@ -6,6 +6,8 @@
 - **Things saved at the same moment no longer overwrite each other.** The learned battery profile, the running session and the captured Min SoC share one file. When two were saved at once, one could be lost, for example the latest reading of what the battery accepts.
 - **Live data no longer stops for good after days of running (issue #72, thanks @cpurn).** Each signed web request used up a little memory that was never freed. After about 10,700 requests every web login failed, so live data stayed on polling until Home Assistant was restarted.
 - **Web requests made at the same moment are signed correctly.** Two requests signed at once could both get a wrong signature.
+- **A refused API key is reported while running (FoxESS Cloud).** If you deleted or replaced your key, the sensors kept showing their last values without saying so. Home Assistant now asks for a new key.
+- **The battery forecast shows when a smart charge will really start.** It ignored the slowdown near full, a cold battery and house load, so the charge could appear to start half an hour or more too late.
 
 ## 1.0.24-beta.8
 

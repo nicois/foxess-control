@@ -405,6 +405,31 @@ def is_effectively_charging(
     return (committed - now).total_seconds() <= 0
 
 
+def _charge_deferred_start(
+    hass: HomeAssistant,
+    domain: str,
+    cs: dict[str, Any],
+    soc: float,
+    capacity_kwh: float,
+    max_power_w: int,
+) -> datetime.datetime:
+    """When the listener will start charging, from the inputs it uses (C-038)."""
+    from .algorithms import calculate_deferred_start
+
+    return calculate_deferred_start(
+        soc,
+        cs.get("target_soc", 100),
+        capacity_kwh,
+        max_power_w,
+        cs["end"],
+        net_consumption_kw=_get_net_consumption(hass, domain),
+        start=cs.get("start"),
+        headroom=get_smart_headroom_fraction(hass, domain),
+        taper_profile=_get_taper_profile(hass, domain),
+        bms_temp_c=_get_bms_temp(hass, domain),
+    )
+
+
 def estimate_discharge_remaining(
     hass: HomeAssistant, domain: str, ds: dict[str, Any]
 ) -> str:
@@ -490,26 +515,13 @@ def estimate_charge_remaining(
         return format_duration(window_remaining)
 
     # Deferred — estimate when charging will begin using the full algorithm
-    from .algorithms import calculate_deferred_start
-
     soc = get_soc_value(hass, domain)
     capacity_kwh = session_battery_capacity_kwh(hass, domain, cs)
     target_soc: int = cs.get("target_soc", 100)
     max_power_w: int = cs.get("effective_max_power_w", cs.get("max_power_w", 0))
-    start: datetime.datetime | None = cs.get("start")
     if soc is not None and capacity_kwh > 0 and max_power_w > 0 and soc < target_soc:
-        headroom = get_smart_headroom_fraction(hass, domain)
-        deferred_start = calculate_deferred_start(
-            soc,
-            target_soc,
-            capacity_kwh,
-            max_power_w,
-            end,
-            net_consumption_kw=_get_net_consumption(hass, domain),
-            start=start,
-            headroom=headroom,
-            taper_profile=_get_taper_profile(hass, domain),
-            bms_temp_c=_get_bms_temp(hass, domain),
+        deferred_start = _charge_deferred_start(
+            hass, domain, cs, soc, capacity_kwh, max_power_w
         )
         wait = deferred_start - now
         # Treat any sub-minute wait as "transition imminent" -- format_duration
@@ -555,20 +567,8 @@ def charge_time_slack_seconds(
     if soc is None or capacity_kwh <= 0 or max_power_w <= 0 or soc >= target_soc:
         return None
 
-    from .algorithms import calculate_deferred_start
-
-    headroom = get_smart_headroom_fraction(hass, domain)
-    deferred_start = calculate_deferred_start(
-        soc,
-        target_soc,
-        capacity_kwh,
-        max_power_w,
-        end,
-        net_consumption_kw=_get_net_consumption(hass, domain),
-        start=start,
-        headroom=headroom,
-        taper_profile=_get_taper_profile(hass, domain),
-        bms_temp_c=_get_bms_temp(hass, domain),
+    deferred_start = _charge_deferred_start(
+        hass, domain, cs, soc, capacity_kwh, max_power_w
     )
     return max(0, int((deferred_start - now).total_seconds()))
 
@@ -811,7 +811,7 @@ def build_forecast(
         end: datetime.datetime = cs["end"]
         session_start: datetime.datetime = cs.get("start", now)
         target_soc: int = cs.get("target_soc", 100)
-        max_power_w: int = cs.get("max_power_w", 0)
+        max_power_w: int = cs.get("effective_max_power_w", cs.get("max_power_w", 0))
         power_w: int = cs.get("last_power_w", 0)
         effectively_charging: bool = is_effectively_charging(hass, domain, cs)
 
@@ -820,13 +820,10 @@ def build_forecast(
 
         deferred_start: datetime.datetime | None = None
         if not effectively_charging and max_power_w > 0:
-            energy_kwh = (target_soc - soc) / 100.0 * capacity_kwh
+            deferred_start = _charge_deferred_start(
+                hass, domain, cs, soc, capacity_kwh, max_power_w
+            )
             dpf = deferred_power_fraction(hass, domain)
-            charge_kw = max_power_w * dpf / 1000.0
-            if charge_kw > 0:
-                charge_hours = energy_kwh / charge_kw
-                ds_calc = end - datetime.timedelta(hours=charge_hours)
-                deferred_start = ds_calc if ds_calc > now else now
             charge_rate = power_to_soc_rate(max_power_w * dpf, capacity_kwh)
             forecast_power_w = int(max_power_w * dpf)
 

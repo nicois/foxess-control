@@ -527,7 +527,7 @@ Erodes trust and leads to unnecessary manual intervention.
 sensor-parity regression tests. Related:  D-002 / D-043 / D-044 all
 depend on the listener algorithm and any sensor that displays their
 phase/timing must use the same formula);
-`tests/test_charge_deferred_sensor.py` (7 tests),
+`tests/test_charge_deferred_sensor.py` (9 tests),
 `tests/test_discharge_deferred_sensor.py` (4 tests);
 fixes: c70addae (charge), 8e10b9a (discharge)
 
