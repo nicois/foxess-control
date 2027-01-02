@@ -1313,6 +1313,11 @@ def ha_e2e(
             f"{tmpdir}:/config:Z",
             "-e",
             f"FOXESS_SIMULATOR_URL=http://host.containers.internal:{sim_port}",
+            # The image's startup sleeps 50 ms, then stops the container if
+            # HA's supervisor process is not up yet, which happens on a busy
+            # runner.  wait_for_container does the waiting instead.
+            "-e",
+            "S6_CMD_WAIT_FOR_SERVICES=0",
             CONTAINER_IMAGE,
         ],
         stdout=output,
