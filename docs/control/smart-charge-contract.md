@@ -638,7 +638,7 @@ discharge: the formula below):
 |---|---|---|
 | `actual < 0.95 · request` (shortfall) | The BMS limit is `actual / max` | EMA observation (§5.3); counts toward §5.5 |
 | `request ≥ 0.95 · max`, met | No taper at this SoC | EMA observation |
-| Otherwise (paced request met, or `request` unknown) | The limit is at least `actual / max` | An existing bin below that bound is raised to it; no bin is created, the count is unchanged |
+| Otherwise (paced request met, or `request` unknown) | The limit is at least `actual / max` | An existing bin below that bound is raised to it; no bin is created, the count is unchanged. Charging from 90 %, a bound above the guess is stored with count 0 (D-081) |
 
 For discharge, the inverter output is `fdPwr`, or the export limit plus
 the house load when lower (the written export limit when the actuator
@@ -700,6 +700,9 @@ Cite: D-012.
 
 An SoC observation is first divided by the temperature factor, so the cold is
 not learned a second time as SoC taper (D-079).
+
+Charging at or above 90 % SoC records no temperature observation: a battery is
+slow there at any temperature (D-081).
 
 Temperature observations are **gated** more strictly than SoC
 observations: a temperature point is recorded **only after the actual
@@ -775,12 +778,16 @@ When the algorithm asks for `soc_ratio(soc)`:
    MIN_TRUST_COUNT`, return its ratio.
 2. **Nearest-neighbour search**: walk outward by ± 1, ± 2, … up to
    ± 5 buckets. Return the first trusted neighbour.
-3. **Edge extrapolation**: if all data lives in (say) [80, 100] and
-   the query is at 75, return the 80 bucket. BMS taper only gets
-   *worse* at extremes — using the closest observed edge is
-   conservative and far better than assuming 1.0.
-4. **Total cold-start**: no trusted bins exist anywhere → return
-   1.0 (no taper assumed). The pacing algorithms degrade gracefully:
+3. **Edge extrapolation**, towards the end only: a charge query above all
+   trusted data returns the highest bin, a discharge query below all of it
+   the lowest. Taper gets no better there. In the other direction return
+   1.0: a slow finish says nothing about the rest (D-081).
+4. **Near full**: for charging from 90 % without a trusted bin of its own,
+   the result is at most 0.8 (0.6 from 95 %, 0.4 from 99 %), but at least
+   what was accepted at this SoC or above. The reachability check skips
+   this step (D-081).
+5. **Total cold-start**: no trusted bins exist anywhere → return
+   1.0 (no taper assumed) below 90 %. The pacing algorithms degrade gracefully:
    trajectory tracking falls back to the linear ideal, deferred-start
    falls back to `energy_needed / effective_charge_kw`, etc.
 
@@ -881,13 +888,13 @@ longevity.
 ### 7.4 Taper profile cold start (no observations)
 
 ```
-soc_ratio        → 1.0 everywhere (no taper assumed)
+soc_ratio        → 1.0 below 90 %, then 0.8 / 0.6 / 0.4 (D-081)
 temp_factor      → 1.0 everywhere (no temp effect assumed)
-estimate_charge_hours → linear (energy / power)
+estimate_charge_hours → linear (energy / power) up to 90 %
 median_ratio     → 1.0
 ```
 
-All algorithms degrade to the no-taper linear forms. The first
+Below 90 % all algorithms degrade to the no-taper linear forms. The first
 session converges enough buckets to be useful from the second
 session onward. Cite: `taper.py::_ratio` final fallback.
 

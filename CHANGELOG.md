@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- **Smart charge expects batteries to slow down when nearly full.** Until yours has shown what it can take, it assumes 80 % of the charge power from 90 %, 60 % from 95 % and 40 % at 99 %. Charging to 100 % therefore starts a few minutes earlier, or about a quarter of an hour on a large battery.
+
+### Fixed
+- **A slow finish no longer makes the whole charge look slow.** Once the slowdown near full had been learned, it could also be applied to lower charge levels, and to every charge at the same battery temperature, so charging started far too early. The end of a discharge had the same problem with charge levels.
+
 ## 1.0.24-beta.7
 
 ### Fixed

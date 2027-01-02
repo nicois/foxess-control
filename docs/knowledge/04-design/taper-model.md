@@ -153,6 +153,31 @@ time and does not expect the battery to warm up while charging.
 **Alternatives considered**: a higher headroom: starts early on warm nights too
 **Traces**: C-022; `tests/test_cold_battery.py`
 
+### D-081: Charging is assumed to slow down near full
+**Decision**: Without a trusted observation, charging is assumed to reach 80 %
+of maximum from 90 % SoC, 60 % from 95 % and 40 % at 99 %. Power accepted at
+that SoC or a fuller one replaces a lower guess at once; it is stored with
+count 0, as no limit was measured. SoC bins extrapolate only towards the end
+of the (dis)charge. No temperature factor is learned from charging at or above
+90 %.
+**Context**: 2027-01-02, KH10 with 42 kWh: full power up to 90 %, then 65 %,
+and 49 % from 95 %. Nothing was assumed, and the readings would have made
+later plans worse. Mostly shortfalls are recorded (D-011), so with the slow
+end alone learned, 65 % applied to the whole charge: 3.8 h planned for 40 to
+100 % instead of 2.8 h. The same readings also became a factor of 0.57 at
+24 °C.
+**Rationale**: Profiles of four batteries range from no slowdown before 99 %
+to 31-37 % at 90 %, so the guess is mild. As in D-079, the reachability check
+(C-022) does not use it.
+**Priority served**: P-003 (Meet the user's energy target)
+**Trades against**: P-004: where there is no slowdown, a charge to 100 %
+starts 4-7 minutes early on batteries of 10-18 kWh and 16 on 42 kWh
+**Classification**: pacing
+**Known limits**: A battery only ever charged above 90 % keeps the guess for
+the cold (D-079).
+**Alternatives considered**: the KH10's own curve: too severe for others
+**Traces**: C-022, D-079; `tests/test_near_full_taper.py`
+
 ### D-015: 10-minute stability gate for temperature observations
 **Decision**: Temperature data points are only recorded after the inverter
 has delivered < 95% of requested power for 10 consecutive minutes (measured
@@ -175,8 +200,8 @@ duration — only temperature recording needs the 10-minute streak.
 ## Key Behaviours
 
 - Nearest-neighbour interpolation within +/-5 SoC for missing bins.
-- Edge extrapolation: if all data is in [80, 100], queries at SoC 75
-  use the ratio from SoC 80.
+- Edge extrapolation towards the end only: charge queries above all data use
+  the highest bin, discharge queries below all data the lowest (D-081).
 - Separate charge and discharge dictionaries (BMS taper is asymmetric).
 - Profile persists to HA Store, surviving restarts.
 - Temperature correction: multiplicative factor from integer-°C-indexed bins.
@@ -187,7 +212,7 @@ duration — only temperature recording needs the 10-minute streak.
 ## Edge Cases
 
 - **Empty profile**: All ratios return 1.0 (no taper assumed), except for
-  charging below 11 °C (D-079).
+  charging below 11 °C (D-079) and from 90 % SoC (D-081).
 - **Corrupt profile on load**: Auto-reset via plausibility check.
 - **SoC > 100 or < 0**: Clamped to [0, 100] bucket.
 - **No BMS temperature**: All temp factors return 1.0 (transparent fallback).

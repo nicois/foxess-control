@@ -19,7 +19,10 @@ decomposition: effective_ratio = soc_ratio(soc) * temp_factor(temp_c).
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 # EMA smoothing factor — 0.3 adapts in ~3-5 observations while
 # smoothing single-tick noise.
@@ -61,13 +64,22 @@ PROFILE_VERSION = 3
 COLD_CHARGE_BELOW_C = 11
 COLD_CHARGE_RATIO = 0.45
 
+# Charging from this SoC (%) is assumed to be limited to these fractions of
+# maximum until the battery has shown otherwise (D-081).  Batteries differ
+# widely here, so the guess is mild.
+NEAR_FULL_SOC = 90
+
+
+def _near_full_guess(soc: int) -> float:
+    return 0.4 if soc >= 99 else 0.6 if soc >= 95 else 0.8
+
 
 @dataclass
 class TaperBin:
     """A single SoC bucket's taper observation."""
 
     ratio: float  # EMA of actual/requested power
-    count: int  # number of observations
+    count: int  # number of observations; 0 = accepted, no limit measured
 
 
 @dataclass
@@ -115,6 +127,19 @@ class TaperProfile:
         temp_c: float | None = None,
     ) -> None:
         """The BMS accepted at least *actual_w* of charge at *soc*."""
+        bucket = max(0, min(100, int(soc)))
+        existing = self.charge.get(bucket)
+        if bucket >= NEAR_FULL_SOC and (existing is None or existing.count == 0):
+            # Keep what was accepted in place of a lower guess.  No limit was
+            # measured, hence a count of 0.  A guess for the cold must not
+            # inflate it, so the temperature is left out.
+            if max_power_w < MIN_REQUESTED_W or actual_w < MIN_ACTUAL_W:
+                return
+            shown = min(MAX_RATIO, actual_w / max_power_w)
+            known = existing.ratio if existing else _near_full_guess(bucket)
+            if shown > known:
+                self.charge[bucket] = TaperBin(ratio=shown, count=0)
+            return
         factor = self.charge_temp_factor(temp_c)
         self._raise_floor(self.charge, soc, max_power_w, actual_w, factor)
 
@@ -150,7 +175,7 @@ class TaperProfile:
             self.discharge_temp,
             temp_c,
             self.discharge_temp_factor(temp_c),
-            self._ratio(self.discharge, soc),
+            self._ratio(self.discharge, soc, discharging=True),
             max_power_w,
             actual_w,
         )
@@ -240,9 +265,18 @@ class TaperProfile:
         requested_w: int,
         actual_w: float,
     ) -> None:
-        """Record a charge temperature-taper observation."""
+        """Record a charge temperature-taper observation.
+
+        Not near full, where a battery is slow at any temperature.
+        """
+        if soc >= NEAR_FULL_SOC:
+            return
         self._record_temp(
-            self.charge_temp, self.charge, temp_c, soc, requested_w, actual_w
+            self.charge_temp,
+            self._ratio(self.charge, soc),
+            temp_c,
+            requested_w,
+            actual_w,
         )
 
     def record_discharge_temp(
@@ -254,15 +288,18 @@ class TaperProfile:
     ) -> None:
         """Record a discharge temperature-taper observation."""
         self._record_temp(
-            self.discharge_temp, self.discharge, temp_c, soc, requested_w, actual_w
+            self.discharge_temp,
+            self._ratio(self.discharge, soc, discharging=True),
+            temp_c,
+            requested_w,
+            actual_w,
         )
 
     @staticmethod
     def _record_temp(
         temp_bins: dict[int, TaperBin],
-        soc_bins: dict[int, TaperBin],
+        soc_ratio: float,
         temp_c: float,
-        soc: float,
         requested_w: int,
         actual_w: float,
     ) -> None:
@@ -274,7 +311,6 @@ class TaperProfile:
         raw_ratio = actual_w / requested_w
 
         # Factor out the SoC effect to isolate temperature contribution.
-        soc_ratio = TaperProfile._ratio(soc_bins, soc)
         if soc_ratio <= MIN_RATIO:
             return  # can't divide reliably
 
@@ -301,7 +337,7 @@ class TaperProfile:
             MIN_RATIO,
             min(
                 MAX_RATIO,
-                self._ratio(self.charge, soc) * self.charge_temp_factor(temp_c),
+                self._charge_soc_ratio(soc) * self.charge_temp_factor(temp_c),
             ),
         )
 
@@ -311,12 +347,36 @@ class TaperProfile:
             MIN_RATIO,
             min(
                 MAX_RATIO,
-                self._ratio(self.discharge, soc) * self.discharge_temp_factor(temp_c),
+                self._ratio(self.discharge, soc, discharging=True)
+                * self.discharge_temp_factor(temp_c),
             ),
         )
 
+    def _charge_soc_ratio(self, soc: float, *, learned_only: bool = False) -> float:
+        """SoC part of the charge ratio, with the near-full guess filled in."""
+        learned = self._ratio(self.charge, soc)
+        bucket = max(0, min(100, int(soc)))
+        if learned_only or bucket < NEAR_FULL_SOC:
+            return learned
+        own = self.charge.get(bucket)
+        if own is not None and own.count >= MIN_TRUST_COUNT:
+            return own.ratio
+        # A fuller battery accepts less, so power accepted higher up (trusted,
+        # or a bound with count 0) is accepted here too.
+        accepted = max(
+            (
+                b.ratio
+                for k, b in self.charge.items()
+                if k >= bucket and (b.count == 0 or b.count >= MIN_TRUST_COUNT)
+            ),
+            default=0.0,
+        )
+        return max(accepted, min(learned, _near_full_guess(bucket)))
+
     @staticmethod
-    def _ratio(bins: dict[int, TaperBin], soc: float) -> float:
+    def _ratio(
+        bins: dict[int, TaperBin], soc: float, *, discharging: bool = False
+    ) -> float:
         bucket = max(0, min(100, int(soc)))
         b = bins.get(bucket)
         if b is not None and b.count >= MIN_TRUST_COUNT:
@@ -330,15 +390,13 @@ class TaperProfile:
                     if b is not None and b.count >= MIN_TRUST_COUNT:
                         return b.ratio
 
-        # Edge extrapolation: if we're beyond all observed data, use the
-        # nearest edge bin.  BMS taper only gets worse at extremes — using
-        # the edge ratio is conservative and far better than assuming 1.0.
+        # Edge extrapolation, only towards the end of the (dis)charge: taper
+        # gets no better there, but says nothing about where it has not begun.
         trusted = [k for k, v in bins.items() if v.count >= MIN_TRUST_COUNT]
         if trusted:
-            if bucket > max(trusted):
-                return bins[max(trusted)].ratio
-            if bucket < min(trusted):
-                return bins[min(trusted)].ratio
+            edge = min(trusted) if discharging else max(trusted)
+            if (bucket < edge) if discharging else (bucket > edge):
+                return bins[edge].ratio
 
         return 1.0  # no data at all — assume no taper
 
@@ -408,7 +466,7 @@ class TaperProfile:
         ratio at each step.
         """
         return self._estimate_hours(
-            self.charge,
+            lambda soc: self._charge_soc_ratio(soc, learned_only=learned_only),
             current_soc,
             target_soc,
             capacity_kwh,
@@ -426,7 +484,7 @@ class TaperProfile:
     ) -> float:
         """Estimate hours to discharge from *current_soc* to *min_soc*."""
         return self._estimate_hours(
-            self.discharge,
+            lambda soc: self._ratio(self.discharge, soc, discharging=True),
             current_soc,
             min_soc,
             capacity_kwh,
@@ -436,7 +494,7 @@ class TaperProfile:
 
     @staticmethod
     def _estimate_hours(
-        bins: dict[int, TaperBin],
+        soc_ratio_at: Callable[[float], float],
         from_soc: float,
         to_soc: int,
         capacity_kwh: float,
@@ -456,7 +514,7 @@ class TaperProfile:
             start = int(from_soc)
             end = int(to_soc)
             for soc_pct in range(start, end):
-                soc_ratio = TaperProfile._ratio(bins, float(soc_pct))
+                soc_ratio = soc_ratio_at(float(soc_pct))
                 ratio = max(MIN_RATIO, min(MAX_RATIO, soc_ratio * temp_factor))
                 effective_kw = max_power_kw * ratio
                 total_hours += energy_per_pct / effective_kw
@@ -465,7 +523,7 @@ class TaperProfile:
             start = int(from_soc)
             end = int(to_soc)
             for soc_pct in range(start, end, -1):
-                soc_ratio = TaperProfile._ratio(bins, float(soc_pct))
+                soc_ratio = soc_ratio_at(float(soc_pct))
                 ratio = max(MIN_RATIO, min(MAX_RATIO, soc_ratio * temp_factor))
                 effective_kw = max_power_kw * ratio
                 total_hours += energy_per_pct / effective_kw

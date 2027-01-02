@@ -87,7 +87,7 @@ class TestRecordDischarge:
 class TestChargeRatio:
     def test_returns_1_with_no_data(self) -> None:
         tp = TaperProfile()
-        assert tp.charge_ratio(90.0) == 1.0
+        assert tp.charge_ratio(80.0) == 1.0
 
     def test_returns_ratio_when_trusted(self) -> None:
         tp = TaperProfile()
@@ -96,21 +96,21 @@ class TestChargeRatio:
 
     def test_ignores_untrusted_bin(self) -> None:
         tp = TaperProfile()
-        tp.charge[90] = TaperBin(ratio=0.7, count=MIN_TRUST_COUNT - 1)
-        assert tp.charge_ratio(90.0) == 1.0  # falls back to no data
+        tp.charge[80] = TaperBin(ratio=0.7, count=MIN_TRUST_COUNT - 1)
+        assert tp.charge_ratio(80.0) == 1.0  # falls back to no data
 
     def test_nearest_neighbor_interpolation(self) -> None:
         tp = TaperProfile()
-        tp.charge[88] = TaperBin(ratio=0.85, count=5)
-        # No data at 90, should find 88 (within ±5 range)
-        assert tp.charge_ratio(90.0) == 0.85
+        tp.charge[78] = TaperBin(ratio=0.85, count=5)
+        # No data at 80, should find 78 (within ±5 range)
+        assert tp.charge_ratio(80.0) == 0.85
 
     def test_nearest_neighbor_range_limit_with_edge_extrapolation(self) -> None:
         tp = TaperProfile()
-        tp.charge[80] = TaperBin(ratio=0.85, count=5)
-        # 90 is 10 away from 80, outside ±5 nearest-neighbor range,
-        # but 90 > max(trusted)=80 → edge extrapolation uses 80's ratio
-        assert tp.charge_ratio(90.0) == 0.85
+        tp.charge[70] = TaperBin(ratio=0.85, count=5)
+        # 80 is 10 away from 70, outside ±5 nearest-neighbor range,
+        # but 80 > max(trusted)=70 → edge extrapolation uses 70's ratio
+        assert tp.charge_ratio(80.0) == 0.85
 
     def test_no_edge_extrapolation_for_middle_gap(self) -> None:
         tp = TaperProfile()
@@ -163,8 +163,8 @@ class TestEstimateChargeHours:
         """With no taper data (ratio=1.0 everywhere), estimate should
         match linear: energy / power."""
         tp = TaperProfile()
-        # 50kWh battery, charge from 50% to 100% at 10kW
-        hours = tp.estimate_charge_hours(50.0, 100, 50.0, 10000)
+        # 50kWh battery, charge from 40% to 90% at 10kW
+        hours = tp.estimate_charge_hours(40.0, 90, 50.0, 10000)
         # Linear: 25kWh / 10kW = 2.5h
         assert hours == pytest.approx(2.5, abs=0.01)
 
@@ -178,11 +178,11 @@ class TestEstimateChargeHours:
         hours = tp.estimate_charge_hours(80.0, 100, 50.0, 10000)
         linear_hours = 10.0 / 10.0  # 1.0h
 
-        # 80-84%: ratio 0.5 (edge extrapolation — above max trusted=90)
+        # 80-84%: ratio 1.0 (the slow finish says nothing about these)
         # 85-89%: ratio 0.5 (nearest neighbor within ±5 of 90)
         # 90-99%: ratio 0.5 (direct data)
-        # All 20 steps at 0.5 ratio: 20 * 0.5kWh / 5kW = 2.0h
-        assert hours == pytest.approx(2.0, abs=0.01)
+        # 5 * 0.5kWh / 10kW + 15 * 0.5kWh / 5kW = 1.75h
+        assert hours == pytest.approx(1.75, abs=0.01)
         assert hours > linear_hours
 
     def test_fully_tapered_doubles_time(self) -> None:
@@ -472,8 +472,8 @@ class TestEstimateWithTemp:
         tp = TaperProfile()
         tp.charge_temp[5] = TaperBin(ratio=0.5, count=5)
         # 50kWh battery, 50% to 100% at 10kW
-        hours_cold = tp.estimate_charge_hours(50.0, 100, 50.0, 10000, temp_c=5.0)
-        hours_warm = tp.estimate_charge_hours(50.0, 100, 50.0, 10000)
+        hours_cold = tp.estimate_charge_hours(40.0, 90, 50.0, 10000, temp_c=5.0)
+        hours_warm = tp.estimate_charge_hours(40.0, 90, 50.0, 10000)
         # Cold should take longer (temp_factor 0.5 halves effective power)
         assert hours_cold > hours_warm
         # Without SoC taper: cold = 25kWh / 5kW = 5h, warm = 25kWh / 10kW = 2.5h
