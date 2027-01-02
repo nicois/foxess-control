@@ -9,6 +9,7 @@ import logging
 import time
 from typing import TYPE_CHECKING, Any
 
+import requests
 from homeassistant.core import callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.event import async_call_later, async_track_time_change
@@ -583,6 +584,13 @@ class FoxESSDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 return dict(self.data)
             raise UpdateFailed(f"Error fetching FoxESS data: {err}") from err
         except Exception as err:
+            # An invalid key gets HTTP 401 with an empty body, not an errno.
+            if (
+                isinstance(err, requests.HTTPError)
+                and err.response is not None
+                and err.response.status_code == 401
+            ):
+                raise ConfigEntryAuthFailed("FoxESS refused the API key") from err
             if self.data is not None:
                 # Unexpected (non-API) failure but we have last-known data:
                 # keep serving it.  Record at warning — this path is not the

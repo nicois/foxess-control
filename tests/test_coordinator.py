@@ -8,6 +8,8 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+import requests
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from custom_components.foxess_control.const import DOMAIN, POLLED_VARIABLES
@@ -84,6 +86,37 @@ class TestAsyncUpdateData:
         result = await coord._async_update_data()
         assert result["SoC"] == 46.0
         # Should NOT raise UpdateFailed
+
+    @staticmethod
+    def _http_error(status: int) -> requests.HTTPError:
+        response = requests.Response()
+        response.status_code = status
+        return requests.HTTPError(f"{status} error", response=response)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("data", [None, {"SoC": 46.0}])
+    async def test_a_refused_key_asks_for_a_new_one(
+        self, data: dict[str, Any] | None
+    ) -> None:
+        """FoxESS answers an invalid API key with HTTP 401, not an errno."""
+        inv = MagicMock(spec=Inverter)
+        inv.get_real_time.side_effect = self._http_error(401)
+        coord = _make_coordinator(inverter=inv)
+        object.__setattr__(coord, "data", data)
+
+        with pytest.raises(ConfigEntryAuthFailed):
+            await coord._async_update_data()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("status", [403, 503])
+    async def test_other_http_errors_keep_last_data(self, status: int) -> None:
+        """They can pass by themselves, and asking for a key stops polling."""
+        inv = MagicMock(spec=Inverter)
+        inv.get_real_time.side_effect = self._http_error(status)
+        coord = _make_coordinator(inverter=inv)
+        coord.data = {"SoC": 46.0}
+
+        assert (await coord._async_update_data())["SoC"] == 46.0
 
     @pytest.mark.asyncio
     async def test_rest_failure_raises_when_no_data(self) -> None:
